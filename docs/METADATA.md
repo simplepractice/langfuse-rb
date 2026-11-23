@@ -105,6 +105,10 @@ JSON, including strings. The receiving Ruby SDK reconstructs the object metadata
 attribute. Configure the same mode at both ends. Legacy unquoted strings that
 are not valid JSON remain strings, but unquoted `123`, `false`, or `null` are
 ambiguous to a JSON-mode receiver. Coordinate migration with other services.
+Inbound baggage is untrusted input. In both modes, the receiver drops a Langfuse
+baggage entry whose key or value is not valid UTF-8 and keeps the other entries.
+This applies to metadata, user ID, session ID, tags, and the other propagated
+fields. Span creation never raises, and the export batch is not lost.
 Legacy mode uses the same flattened paths and string values for context and
 baggage. For example, `{ tenant: { tier: "pro" } }` becomes the baggage entry
 `langfuse_metadata_tenant.tier=pro`; arrays remain JSON strings. This keeps local

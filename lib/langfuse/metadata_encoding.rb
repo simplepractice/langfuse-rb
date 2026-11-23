@@ -48,9 +48,11 @@ module Langfuse
 
     # Merge context and baggage per key before producing the single JSON object.
     # Legacy baggage strings that are not JSON keep their original value.
+    # Baggage is remote input: an entry that cannot be encoded is dropped, and
+    # its siblings are kept, so a malformed header never raises into span creation.
     # @param attributes [Hash] Merged baggage and context attributes
     # @return [Hash] Attributes in the configured wire format
-    # @raise [JSON::GeneratorError] if baggage cannot be encoded as JSON
+    # @raise [NoMethodError] if attributes is not a hash
     def self.consolidate_propagated_attributes(attributes)
       return attributes unless json?
 
@@ -60,10 +62,11 @@ module Langfuse
       attributes.each do |key, value|
         next unless key.start_with?(prefix)
 
-        metadata[key.delete_prefix(prefix)] = decode_baggage_value(value)
         result.delete(key)
+        name = key.delete_prefix(prefix)
+        metadata[name] = decode_baggage_value(value) if json_encodable_entry?(name, value)
       end
-      return attributes if metadata.empty?
+      return result if metadata.empty?
 
       key = OtelAttributes::TRACE_METADATA
       result[key] = merge_metadata_objects(attributes[key], JSON.generate(metadata))
@@ -109,6 +112,16 @@ module Langfuse
       end
     end
     private_class_method :legacy_propagation_values
+
+    # Logs at debug, without the value: a remote caller controls how often this fires.
+    def self.json_encodable_entry?(name, value)
+      JSON.generate(name => value)
+      true
+    rescue JSON::GeneratorError, EncodingError
+      Langfuse.configuration.logger.debug("Langfuse: Baggage metadata entry is not valid JSON text. Dropping entry.")
+      false
+    end
+    private_class_method :json_encodable_entry?
 
     def self.decode_baggage_value(value)
       JSON.parse(value)

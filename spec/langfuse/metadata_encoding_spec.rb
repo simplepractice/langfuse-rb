@@ -202,6 +202,46 @@ RSpec.describe "Metadata encoding" do
     end
   end
 
+  it "drops undecodable inbound baggage entries without raising or losing valid siblings" do
+    headers = { "baggage" => "langfuse_metadata_region=%E9,langfuse_metadata_%E9=x,langfuse_metadata_tier=pro" }
+    remote = OpenTelemetry::Baggage::Propagation::TextMapPropagator.new.extract(headers)
+    OpenTelemetry::Context.with_current(remote) do
+      Langfuse.observe("receiver") { |span| expect(decoded(span)).to eq("tier" => "pro") }
+    end
+
+    only_invalid = OpenTelemetry::Baggage.set_value("langfuse_metadata_region", "\xE9".dup.force_encoding("UTF-8"))
+    OpenTelemetry::Context.with_current(only_invalid) do
+      Langfuse.observe("receiver") do |span|
+        expect(span.otel_span.attributes.keys.grep(/langfuse\.trace\.metadata/)).to be_empty
+      end
+    end
+  end
+
+  it "keeps invalid UTF-8 baggage out of every exported attribute in both encodings" do
+    headers = { "baggage" => "langfuse_user_id=%E9,langfuse_tags=%E9,langfuse_metadata_region=%E9," \
+                             "langfuse_session_id=s-1,langfuse_metadata_tier=pro" }
+    remote = OpenTelemetry::Baggage::Propagation::TextMapPropagator.new.extract(headers)
+    %i[legacy json].each do |encoding|
+      Langfuse.configuration.metadata_encoding = encoding
+      OpenTelemetry::Context.with_current(remote) do
+        Langfuse.observe("receiver") do |span|
+          attributes = span.otel_span.attributes
+          expect(attributes.to_a.flatten.grep(String)).to all(be_valid_encoding)
+          expect(attributes).to include("session.id" => "s-1")
+          expect(attributes.keys).not_to include("user.id", "langfuse.trace.tags")
+          expect(attributes.keys.grep(/region/)).to be_empty
+        end
+      end
+    end
+  end
+
+  it "keeps a non-JSON-encodable metadata entry from raising when it bypasses baggage extraction" do
+    attributes = { "langfuse.trace.metadata.bad" => "\xE9".dup.force_encoding("UTF-8"),
+                   "langfuse.trace.metadata.ok" => '"kept"' }
+    consolidated = Langfuse::MetadataEncoding.consolidate_propagated_attributes(attributes)
+    expect(consolidated).to eq("langfuse.trace.metadata" => '{"ok":"kept"}')
+  end
+
   it "uses identical legacy metadata on current, child, and baggage-only receiver spans" do
     Langfuse.configuration.metadata_encoding = :legacy
     baggage = nil

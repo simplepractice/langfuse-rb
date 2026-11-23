@@ -475,7 +475,7 @@ module Langfuse
 
       attributes = {}
       baggage.each do |baggage_key, baggage_value|
-        next unless baggage_key.to_s.start_with?(BAGGAGE_PREFIX)
+        next unless _usable_langfuse_baggage_entry?(baggage_key, baggage_value)
 
         span_key = _get_span_key_from_baggage_key(baggage_key.to_s)
         next unless span_key
@@ -486,6 +486,21 @@ module Langfuse
     rescue StandardError => e
       Langfuse.configuration.logger.debug("Langfuse: Baggage extraction failed: #{e.message}")
       {}
+    end
+
+    # Baggage is remote input. One attribute that is not valid UTF-8 fails OTLP
+    # encoding for the whole export batch, so drop the entry and keep its siblings.
+    # Logs at debug, without the value: a remote caller controls how often this fires.
+    #
+    # @api private
+    def self._usable_langfuse_baggage_entry?(baggage_key, baggage_value)
+      return false unless baggage_key.to_s.start_with?(BAGGAGE_PREFIX)
+      return true if [baggage_key, baggage_value].all? do |text|
+        text.to_s.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      end
+
+      Langfuse.configuration.logger.debug("Langfuse: Baggage entry is not valid UTF-8. Dropping entry.")
+      false
     end
 
     # Parse a baggage value into the appropriate format
