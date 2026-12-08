@@ -37,27 +37,83 @@ RSpec.describe "Metadata encoding" do
 
     %w[observation trace experiment experiment.item].each do |domain|
       prefix = "langfuse.#{domain}.metadata"
-      expect(JSON.parse(attributes.fetch(prefix))).to eq(JSON.parse(metadata.to_json))
+      expect(JSON.parse(attributes.fetch(prefix))).to eq(JSON.parse(metadata.compact.to_json))
       expect(attributes.keys.grep(/^#{Regexp.escape(prefix)}\./)).to be_empty
     end
   end
 
-  it "omits nil metadata and unserializable objects" do
+  it "omits nil metadata and replaces only the values that cannot be encoded" do
     cyclic = []
     cyclic << cyclic
+    fallback = Langfuse::MetadataJson::SERIALIZATION_FALLBACK
+    logger = instance_double(Logger, warn: nil)
+    Langfuse.configuration.logger = logger
+
     expect(Langfuse::MetadataEncoding.attributes(nil, "metadata")).to eq({})
-    expect(Langfuse::MetadataEncoding.attributes(cyclic, "metadata")).to eq({})
+    expect(JSON.parse(Langfuse::MetadataEncoding.attributes(cyclic, "metadata").fetch("metadata"))).to eq(fallback)
+    values = { kept: { nested: [1] }, invalid: "\xE9".dup.force_encoding("UTF-8"), cyclic: cyclic }
+    expect(JSON.parse(Langfuse::MetadataEncoding.attributes(values, "metadata").fetch("metadata")))
+      .to eq("kept" => { "nested" => [1] }, "invalid" => fallback, "cyclic" => fallback)
+    expect(logger).to have_received(:warn).with(/Metadata key 'cyclic' is not JSON-serializable/)
+
+    invalid_key = { "\xE9".dup.force_encoding("UTF-8") => 1 }
+    expect(JSON.parse(Langfuse::MetadataEncoding.attributes(invalid_key, "metadata").fetch("metadata")))
+      .to eq(fallback)
   end
 
-  it "merges updates by top-level key and replaces nested values, including null" do
+  it "names the dropped propagated key with the wording of the other SDKs" do
+    logger = instance_double(Logger, warn: nil)
+    Langfuse.configuration.logger = logger
+    cyclic = []
+    cyclic << cyclic
+    Langfuse.propagate_attributes(metadata: { long: "a" * 199, invalid: cyclic, empty: nil }) { nil }
+    Langfuse.configuration.metadata_encoding = :legacy
+    Langfuse.propagate_attributes(metadata: { nested: { long: "a" * 201 } }) { nil }
+
+    expect(logger).to have_received(:warn)
+      .with("Langfuse: Propagated attribute 'metadata.long' value is over 200 characters (201 chars). Dropping value.")
+    expect(logger).to have_received(:warn)
+      .with("Langfuse: Propagated attribute 'metadata.invalid' is not JSON-serializable. Dropping value.")
+    expect(logger).to have_received(:warn)
+      .with("Langfuse: Propagated attribute 'metadata.empty' is nil. Dropping value.")
+    expect(logger).to have_received(:warn)
+      .with("Langfuse: Propagated attribute 'metadata.nested.long' value is over 200 characters " \
+            "(201 chars). Dropping value.")
+  end
+
+  it "writes non-finite numbers and unsafe integers as strings, like the other SDKs" do
+    values = { nan: Float::NAN, list: [Float::INFINITY, -Float::INFINITY, 1.5], nested: { big: 2**60, safe: (2**53) - 1 } }
+    expected = { "nan" => "NaN", "list" => ["Infinity", "-Infinity", 1.5],
+                 "nested" => { "big" => "1152921504606846976", "safe" => 9_007_199_254_740_991 } }
+    Langfuse.propagate_attributes(metadata: values) do
+      Langfuse.observe("root", metadata: values) do |span|
+        expect(decoded(span)).to eq(expected)
+        expect(decoded(span, "langfuse.observation.metadata")).to eq(expected)
+      end
+    end
+
+    Langfuse.configuration.metadata_encoding = :legacy
+    cyclic = []
+    cyclic << cyclic
+    Langfuse.observe("legacy", metadata: { list: [Float::NAN, 2**60], cyclic: cyclic, top: [cyclic] }) do |span|
+      expect(span.otel_span.attributes).to include(
+        "langfuse.observation.metadata.list" => '["NaN","1152921504606846976"]',
+        "langfuse.observation.metadata.cyclic" => Langfuse::MetadataJson::SERIALIZATION_FALLBACK,
+        "langfuse.observation.metadata.top" => Langfuse::MetadataJson::SERIALIZATION_FALLBACK
+      )
+    end
+  end
+
+  it "merges updates by top-level key, replaces nested values, and keeps earlier values on nil" do
     Langfuse.observe("root", metadata: { retained: true, nested: { old: 1 } }) do |span|
-      span.update(metadata: { nested: { new: 2 }, null: nil })
+      span.update(metadata: { nested: { new: 2, inner: nil }, retained: nil })
+      span.update(metadata: { retained: nil })
       span.update_trace(metadata: { retained: true })
       Langfuse.propagate_attributes(metadata: { added: false }) do
         expect(decoded(span)).to eq("retained" => true, "added" => false)
       end
       expect(decoded(span, "langfuse.observation.metadata"))
-        .to eq("retained" => true, "nested" => { "new" => 2 }, "null" => nil)
+        .to eq("retained" => true, "nested" => { "new" => 2, "inner" => nil })
     end
   end
 
@@ -76,7 +132,7 @@ RSpec.describe "Metadata encoding" do
     Langfuse.propagate_attributes(metadata: values) do
       values[:nested][:array][0].replace("changed")
       Langfuse.observe("parent") do |parent|
-        expect(decoded(parent)).to eq("nested" => { "array" => ["original"] }, "null" => nil, "boolean" => false)
+        expect(decoded(parent)).to eq("nested" => { "array" => ["original"] }, "boolean" => false)
         Langfuse.propagate_attributes(metadata: { nested: [2] }) do
           Langfuse.observe("child") { |child| expect(decoded(child)["nested"]).to eq([2]) }
         end
@@ -94,13 +150,13 @@ RSpec.describe "Metadata encoding" do
     values = { exact: "a" * 198, long: "a" * 199, escaped: '"' * 100, invalid: Float::NAN, cyclic: cyclic }
     Langfuse.propagate_attributes(metadata: values.merge(ok: false)) do
       Langfuse.observe("root") do |span|
-        expect(decoded(span)).to eq("exact" => "a" * 198, "ok" => false)
+        expect(decoded(span)).to eq("exact" => "a" * 198, "invalid" => "NaN", "ok" => false)
       end
     end
   end
 
   it "omits empty or fully rejected metadata without changing inherited values" do
-    [{}, { oversized: "a" * 201 }, { invalid: Float::NAN }].each do |values|
+    [{}, { oversized: "a" * 201 }, { empty: nil }].each do |values|
       Langfuse.propagate_attributes(metadata: values, as_baggage: true) do
         Langfuse.observe("empty") do |span|
           expect(span.otel_span.attributes).not_to have_key("langfuse.trace.metadata")
@@ -167,11 +223,11 @@ RSpec.describe "Metadata encoding" do
     end
     OpenTelemetry::Context.with_current(remote) do
       Langfuse.observe("receiver") do |span|
-        expect(decoded(span)).to eq(JSON.parse(metadata.to_json))
+        expect(decoded(span)).to eq(JSON.parse(metadata.compact.to_json))
         Langfuse.propagate_attributes(metadata: { number: 9 }) do
           expect(decoded(span)["number"]).to eq(9)
           Langfuse.observe("child") do |child|
-            expect(decoded(child)).to eq(JSON.parse(metadata.merge(number: 9).to_json))
+            expect(decoded(child)).to eq(JSON.parse(metadata.compact.merge(number: 9).to_json))
           end
         end
       end
@@ -191,6 +247,17 @@ RSpec.describe "Metadata encoding" do
         baggage = OpenTelemetry::Baggage.values.select { |key, _| key.start_with?("langfuse_metadata_") }
         expect(baggage).to eq("langfuse_metadata_nested.string" => "a" * 200,
                               "langfuse_metadata_nested.array" => JSON.generate(["c" * 196]))
+      end
+    end
+  end
+
+  it "writes out-of-range numbers from inbound baggage as strings without raising" do
+    remote = OpenTelemetry::Baggage.set_value("langfuse_metadata_huge", "1e999")
+    list = "[-1e999,12345678901234567890,1]"
+    remote = OpenTelemetry::Baggage.set_value("langfuse_metadata_list", list, context: remote)
+    OpenTelemetry::Context.with_current(remote) do
+      Langfuse.observe("receiver") do |span|
+        expect(decoded(span)).to eq("huge" => "Infinity", "list" => ["-Infinity", "12345678901234567890", 1])
       end
     end
   end

@@ -216,8 +216,7 @@ module Langfuse
 
       # Handle non-hash metadata (arrays, primitives, etc.)
       unless metadata.is_a?(Hash)
-        serialized = serialize(metadata, preserve_strings: true)
-        return serialized ? { prefix => serialized } : {}
+        return { prefix => metadata.is_a?(String) ? metadata : MetadataJson.legacy_text(metadata, prefix) }
       end
 
       # Recursively flatten hash metadata
@@ -244,8 +243,7 @@ module Langfuse
         flatten_metadata(value, key)
       elsif value.is_a?(Array)
         # Serialize arrays to JSON
-        serialized = serialize(value, preserve_strings: true)
-        serialized ? { key => serialized } : {}
+        { key => MetadataJson.legacy_text(value, key) }
       else
         # Convert simple values (strings, numbers, booleans) to strings
         { key => value.to_s }

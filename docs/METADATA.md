@@ -11,7 +11,7 @@ Langfuse.configure do |config|
 end
 
 Langfuse.propagate_attributes(metadata: { tenant: { tier: "pro" }, retries: 2, cached: false }) do
-  Langfuse.observe("request", metadata: { sources: ["search", "cache"], optional: nil }) do |span|
+  Langfuse.observe("request", metadata: { sources: ["search", "cache"] }) do |span|
     span.update(metadata: { completed: true })
   end
 end
@@ -35,7 +35,7 @@ JSON mode instead sends a complete JSON object in each base attribute:
 The backend parses these objects independently of SDK identity. No Python or
 JavaScript identity override or backend allowlist change is required.
 
-This contract was checked against Langfuse Cloud **4.78.0**, including CLI
+This contract was checked against Langfuse Cloud **4.78.0**, **4.86.0**, and **4.95.0**, including CLI
 readback and metadata filters. Older self-hosted versions have not been verified;
 keep the default mode until the same checks pass on your deployment. Do not
 infer Ruby compatibility from the Python SDK's minimum server version.
@@ -63,26 +63,38 @@ experiment APIs return the stored strings.
 | `false` | `false` | `"false"` | `"false"` |
 | `[1, "two", false, null]` | Array | `"[1,\"two\",false,null]"` | `"[1,\"two\",false,null]"` |
 | `{ nested: { leaf: "value" } }` | `nested.leaf: "value"` | Same path and string | Key `nested.leaf`, value `"value"` |
-| `null` under a key | `""` | `""` | `""` |
+| `NaN`, `Infinity` | `"NaN"`, `"Infinity"` | Same strings | `"NaN"`, `"Infinity"` |
+| Integer outside ±(2^53 − 1) | Decimal string | Same string | The decimal string |
+| `null` under a top-level key | Not stored | Not stored | Not applicable |
+| `null` under a nested key | `""` | `""` | `""` |
 
 Thus, numeric-looking strings and numbers cannot be distinguished by these
-stored metadata filters. A null leaf is not returned as Ruby `nil`; nulls inside
+stored metadata filters. A nested null leaf is not returned as Ruby `nil`; nulls inside
 arrays remain null. Numeric and boolean range/type comparisons are not provided
 by this encoding change. Use `stringObject` metadata filters with string values
 on the observations endpoint. The verified public experiments endpoint rejects
 metadata filters; its supported filter columns are `id`, `name`, and `datasetId`.
 
 Legacy mode recursively flattens hashes, serializes arrays, stringifies scalar
-leaves, and omits nil leaves. JSON mode keeps nil leaves on the wire, so new data
-can contain empty-string leaves after ingestion. Existing data is not rewritten.
+leaves, and omits nil leaves. JSON mode omits a nil value under a top-level key,
+as the Python and JavaScript SDKs do. It keeps nested nil leaves on the wire, so
+new data can contain empty-string leaves after ingestion. Existing data is not rewritten.
 Review saved filters, null/missing checks, and consumers of raw OpenTelemetry
 attributes before opting in. Top-level metadata should be a hash; the backend
 does not retain primitive top-level metadata.
 
 In JSON mode, updates merge top-level metadata keys. Replacing a nested key replaces its
-entire value, and a nil value explicitly replaces that key in JSON mode. An
-omitted metadata argument does not change it. Legacy updates continue to merge
+entire value. A nil value under a top-level key is not written, so it does not
+change or clear an earlier value. An omitted metadata argument does not change it. Legacy updates continue to merge
 flattened paths. Concurrent SDK updates to one span preserve independent keys.
+
+Both modes follow the value rules of the Python and JavaScript SDKs. `NaN`,
+`Infinity`, and `-Infinity` become strings at any depth. An integer outside the
+JavaScript safe range of ±(2^53 − 1) becomes its decimal string. A value that
+still cannot be encoded (a circular structure or invalid UTF-8) is replaced
+with `<failed to serialize>` and a warning names the key; the other keys are
+kept. In JSON mode this applies to each top-level key. In legacy mode it applies
+to each array, which was omitted without a log line before.
 
 ## Propagation and baggage
 
@@ -97,8 +109,11 @@ quotes and escapes. A plain string can contain at most 198 characters. Legacy
 mode applies the limit after flattening: string leaves can contain 200 characters,
 and arrays use their JSON length. A larger nested object is accepted when its
 individual leaves fit. Oversized encoded values are dropped with a warning.
-Invalid JSON, including circular structures and non-finite numbers, drops the
-containing top-level entry; valid sibling entries still propagate.
+A nil value, or a value that cannot be encoded such as a circular structure,
+drops the containing top-level entry; valid sibling entries still propagate.
+Non-finite numbers and unsafe integers propagate as strings. Each warning
+names the dropped key as `metadata.<key>`, with the same wording as the Python
+and JavaScript SDKs. In legacy mode the key is the flattened path.
 
 With `as_baggage: true`, JSON mode encodes each `langfuse_metadata_<key>` value as
 JSON, including strings. The receiving Ruby SDK reconstructs the object metadata
@@ -109,6 +124,8 @@ Inbound baggage is untrusted input. In both modes, the receiver drops a Langfuse
 baggage entry whose key or value is not valid UTF-8 and keeps the other entries.
 This applies to metadata, user ID, session ID, tags, and the other propagated
 fields. Span creation never raises, and the export batch is not lost.
+A JSON-mode receiver applies the value rules above to decoded baggage: a number
+such as `1e999` is stored as the string `"Infinity"`.
 Legacy mode uses the same flattened paths and string values for context and
 baggage. For example, `{ tenant: { tier: "pro" } }` becomes the baggage entry
 `langfuse_metadata_tenant.tier=pro`; arrays remain JSON strings. This keeps local

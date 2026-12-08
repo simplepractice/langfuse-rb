@@ -13,12 +13,14 @@ module Langfuse
     # @param prefix [String] Metadata attribute name
     # @return [Hash] OpenTelemetry attributes
     # @raise [StandardError] if legacy metadata cannot be traversed
+    # @note In JSON mode a value that cannot be encoded becomes {MetadataJson::SERIALIZATION_FALLBACK};
+    #   its sibling keys are kept. Top-level nil values are not written, so an
+    #   update does not overwrite an earlier value (same as the Python and JavaScript SDKs).
     def self.attributes(metadata, prefix)
       return OtelAttributes.flatten_metadata(metadata, prefix) unless json?
-      return {} if metadata.nil?
 
-      serialized = OtelAttributes.serialize(metadata)
-      serialized ? { prefix => serialized } : {}
+      text = MetadataJson.object_text(metadata)
+      text ? { prefix => text } : {}
     end
 
     # Store immutable wire values in context, so baggage needs no second encoding.
@@ -28,14 +30,11 @@ module Langfuse
     # @raise [NoMethodError] if metadata is not a hash
     def self.propagation_values(metadata)
       values = metadata.each_with_object({}) do |(key, value), result|
-        encoded = JSON.generate(value)
-        snapshot = JSON.parse(encoded, freeze: true)
-        result[key.to_s] = json? ? encoded.freeze : snapshot
-      rescue JSON::JSONError, EncodingError
-        warn_dropped_value("is not valid JSON")
+        wire_value = propagation_wire_value(key, value)
+        result[key.to_s] = wire_value unless wire_value.nil?
       end
       values = legacy_propagation_values(values) unless json?
-      values.select! { |_key, value| within_propagation_limit?(value) }
+      values.select! { |key, value| within_propagation_limit?(key, value) }
       values.empty? ? nil : values.freeze
     end
 
@@ -97,10 +96,10 @@ module Langfuse
     end
     private_class_method :json?
 
-    def self.within_propagation_limit?(wire_value)
+    def self.within_propagation_limit?(key, wire_value)
       return true if wire_value.length <= 200
 
-      warn_dropped_value("exceeds 200 characters")
+      warn_dropped_value(key, "value is over 200 characters (#{wire_value.length} chars)")
       false
     end
     private_class_method :within_propagation_limit?
@@ -123,8 +122,9 @@ module Langfuse
     end
     private_class_method :json_encodable_entry?
 
+    # A remote number such as 1e999 parses to Infinity, which JSON cannot carry.
     def self.decode_baggage_value(value)
-      JSON.parse(value)
+      MetadataJson.safe_value(JSON.parse(value))
     rescue JSON::ParserError
       value
     end
@@ -141,9 +141,22 @@ module Langfuse
     end
     private_class_method :merge_metadata_objects
 
-    def self.warn_dropped_value(reason)
-      Langfuse.configuration.logger.warn("Langfuse: Propagated metadata value #{reason}. Dropping value.")
+    # Same wording as the Python and JavaScript SDKs. In legacy mode the key is the flattened path.
+    def self.warn_dropped_value(key, reason)
+      Langfuse.configuration.logger.warn("Langfuse: Propagated attribute 'metadata.#{key}' #{reason}. Dropping value.")
+      nil
     end
     private_class_method :warn_dropped_value
+
+    # JSON mode keeps the encoded text; legacy mode keeps a frozen copy to flatten.
+    def self.propagation_wire_value(key, value)
+      return warn_dropped_value(key, "is nil") if value.nil?
+
+      encoded = JSON.generate(MetadataJson.safe_value(value))
+      json? ? encoded.freeze : JSON.parse(encoded, freeze: true)
+    rescue JSON::JSONError, EncodingError
+      warn_dropped_value(key, "is not JSON-serializable")
+    end
+    private_class_method :propagation_wire_value
   end
 end
