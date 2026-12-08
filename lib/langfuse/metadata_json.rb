@@ -32,7 +32,7 @@ module Langfuse
       end
     end
 
-    # Encode each top-level key on its own, so that one value that cannot be
+    # Encode each top-level key on its own, so that one key or value that cannot be
     # encoded does not remove its sibling keys. Top-level nil values are not
     # written, so an update does not overwrite an earlier value.
     # @param metadata [Object, nil] Metadata hash; another value is encoded as a whole
@@ -43,8 +43,6 @@ module Langfuse
 
       members = metadata.filter_map { |key, value| member_text(key, value) }
       "{#{members.join(',')}}" unless members.empty?
-    rescue StandardError
-      fallback("keys").to_json
     end
 
     # Legacy attribute text for a non-string value. Strings stay raw in legacy mode,
@@ -67,10 +65,14 @@ module Langfuse
     end
     private_class_method :safe_scalar
 
+    # The warning does not show a key that cannot be encoded: its bytes are not valid text.
     def self.member_text(key, value)
       return "#{key.to_s.to_json}:#{value_text(value, "key '#{key}'")}" unless value.nil?
 
       Langfuse.configuration.logger.debug("Langfuse: Metadata key '#{key}' was not written because its value is nil.")
+      nil
+    rescue StandardError
+      Langfuse.configuration.logger.warn("Langfuse: A metadata key is not JSON-serializable. Dropping key.")
       nil
     end
     private_class_method :member_text

@@ -57,8 +57,10 @@ RSpec.describe "Metadata encoding" do
     expect(logger).to have_received(:warn).with(/Metadata key 'cyclic' is not JSON-serializable/)
 
     invalid_key = { "\xE9".dup.force_encoding("UTF-8") => 1 }
-    expect(JSON.parse(Langfuse::MetadataEncoding.attributes(invalid_key, "metadata").fetch("metadata")))
-      .to eq(fallback)
+    expect(Langfuse::MetadataEncoding.attributes(invalid_key, "metadata")).to eq({})
+    expect(JSON.parse(Langfuse::MetadataEncoding.attributes(invalid_key.merge(kept: 2), "metadata").fetch("metadata")))
+      .to eq("kept" => 2)
+    expect(logger).to have_received(:warn).with(/A metadata key is not JSON-serializable/).twice
   end
 
   it "names the dropped propagated key with the wording of the other SDKs" do

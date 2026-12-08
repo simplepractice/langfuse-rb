@@ -93,7 +93,8 @@ Both modes follow the value rules of the Python and JavaScript SDKs. `NaN`,
 JavaScript safe range of ±(2^53 − 1) becomes its decimal string. A value that
 still cannot be encoded (a circular structure or invalid UTF-8) is replaced
 with `<failed to serialize>` and a warning names the key; the other keys are
-kept. In JSON mode this applies to each top-level key. In legacy mode it applies
+kept. In JSON mode a top-level key that cannot be encoded is dropped with a
+warning. In JSON mode this applies to each top-level key. In legacy mode it applies
 to each array, which was omitted without a log line before.
 
 ## Propagation and baggage
