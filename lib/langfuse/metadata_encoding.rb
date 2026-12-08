@@ -152,10 +152,8 @@ module Langfuse
     def self.propagation_wire_value(key, value)
       return warn_dropped_value(key, "is nil") if value.nil?
 
-      encoded = JSON.generate(MetadataJson.safe_value(value))
+      encoded = MetadataJson.value_text(value, "Propagated attribute 'metadata.#{key}'")
       json? ? encoded.freeze : JSON.parse(encoded, freeze: true)
-    rescue JSON::JSONError, EncodingError
-      warn_dropped_value(key, "is not JSON-serializable")
     end
     private_class_method :propagation_wire_value
   end

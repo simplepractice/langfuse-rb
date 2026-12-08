@@ -63,7 +63,7 @@ RSpec.describe "Metadata encoding" do
     expect(logger).to have_received(:warn).with(/A metadata key is not JSON-serializable/).twice
   end
 
-  it "names the dropped propagated key with the wording of the other SDKs" do
+  it "names the propagated key in each warning with the wording of the other SDKs" do
     logger = instance_double(Logger, warn: nil)
     Langfuse.configuration.logger = logger
     cyclic = []
@@ -75,7 +75,7 @@ RSpec.describe "Metadata encoding" do
     expect(logger).to have_received(:warn)
       .with("Langfuse: Propagated attribute 'metadata.long' value is over 200 characters (201 chars). Dropping value.")
     expect(logger).to have_received(:warn)
-      .with("Langfuse: Propagated attribute 'metadata.invalid' is not JSON-serializable. Dropping value.")
+      .with("Langfuse: Propagated attribute 'metadata.invalid' is not JSON-serializable. Replacing value.")
     expect(logger).to have_received(:warn)
       .with("Langfuse: Propagated attribute 'metadata.empty' is nil. Dropping value.")
     expect(logger).to have_received(:warn)
@@ -146,13 +146,32 @@ RSpec.describe "Metadata encoding" do
     Langfuse.observe("outside") { |span| expect(span.otel_span.attributes).not_to have_key("langfuse.trace.metadata") }
   end
 
-  it "enforces encoded length and drops invalid JSON without dropping valid siblings" do
+  it "enforces encoded length and replaces a value that cannot be encoded, keeping valid siblings" do
     cyclic = []
     cyclic << cyclic
     values = { exact: "a" * 198, long: "a" * 199, escaped: '"' * 100, invalid: Float::NAN, cyclic: cyclic }
     Langfuse.propagate_attributes(metadata: values.merge(ok: false)) do
       Langfuse.observe("root") do |span|
-        expect(decoded(span)).to eq("exact" => "a" * 198, "invalid" => "NaN", "ok" => false)
+        expect(decoded(span)).to eq("exact" => "a" * 198, "invalid" => "NaN", "ok" => false,
+                                    "cyclic" => Langfuse::MetadataJson::SERIALIZATION_FALLBACK)
+      end
+    end
+  end
+
+  it "propagates the fallback as one raw string for the whole top-level key in legacy mode" do
+    Langfuse.configuration.metadata_encoding = :legacy
+    cyclic = []
+    cyclic << cyclic
+    Langfuse.propagate_attributes(metadata: { nested: { ok: 1, bad: cyclic }, kept: 2 }, as_baggage: true) do
+      Langfuse.observe("root") do |span|
+        expect(span.otel_span.attributes).to include(
+          "langfuse.trace.metadata.nested" => Langfuse::MetadataJson::SERIALIZATION_FALLBACK,
+          "langfuse.trace.metadata.kept" => "2"
+        )
+        expect(span.otel_span.attributes.keys.grep(/metadata\.nested\./)).to be_empty
+        expect(OpenTelemetry::Baggage.values).to include(
+          "langfuse_metadata_nested" => Langfuse::MetadataJson::SERIALIZATION_FALLBACK
+        )
       end
     end
   end

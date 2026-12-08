@@ -110,11 +110,17 @@ quotes and escapes. A plain string can contain at most 198 characters. Legacy
 mode applies the limit after flattening: string leaves can contain 200 characters,
 and arrays use their JSON length. A larger nested object is accepted when its
 individual leaves fit. Oversized encoded values are dropped with a warning.
-A nil value, or a value that cannot be encoded such as a circular structure,
-drops the containing top-level entry; valid sibling entries still propagate.
-Non-finite numbers and unsafe integers propagate as strings. Each warning
-names the dropped key as `metadata.<key>`, with the same wording as the Python
-and JavaScript SDKs. In legacy mode the key is the flattened path.
+A nil value drops the containing top-level entry with a warning; valid sibling
+entries still propagate. Non-finite numbers and unsafe integers propagate as
+strings. A value that cannot be encoded, such as a circular structure, does not
+drop its entry: the whole top-level key propagates as `<failed to serialize>`
+with a warning, as it does in the Python and JavaScript SDKs. In legacy mode
+this replaces the flattened paths below that key with one string. The
+placeholder is a normal value. It is set on each span in the scope, it matches
+filters on that key, and with `as_baggage: true` it is sent to downstream services.
+Each warning names the key as `metadata.<key>`. The warnings for dropped values
+use the same wording as the Python and JavaScript SDKs. In legacy mode the key
+of an oversized value is the flattened path.
 
 With `as_baggage: true`, JSON mode encodes each `langfuse_metadata_<key>` value as
 JSON, including strings. The receiving Ruby SDK reconstructs the object metadata
