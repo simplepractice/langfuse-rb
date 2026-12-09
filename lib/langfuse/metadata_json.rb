@@ -44,8 +44,8 @@ module Langfuse
       return value_text(metadata, "Metadata value") unless metadata.is_a?(Hash)
 
       # Keys are compared as text, so that "a" and :a give one member; the last value is used.
-      members = metadata.filter_map { |key, value| member(key, value) }.to_h
-      "{#{members.map { |name, text| "#{name}:#{text}" }.join(',')}}" unless members.empty?
+      members = metadata.transform_keys(&:to_s).filter_map { |key, value| member_text(key, value) }
+      "{#{members.join(',')}}" unless members.empty?
     end
 
     # Legacy attribute text for a non-string value. Strings stay raw in legacy mode,
@@ -101,8 +101,8 @@ module Langfuse
     private_class_method :safe_leaf
 
     # The warning does not show a key that cannot be encoded: its bytes are not valid text.
-    def self.member(key, value)
-      return [JSON.generate(key.to_s), value_text(value, "Metadata key '#{key}'")] unless value.nil?
+    def self.member_text(key, value)
+      return "#{JSON.generate(key)}:#{value_text(value, "Metadata key '#{key}'")}" unless value.nil?
 
       Langfuse.configuration.logger.debug("Langfuse: Metadata key '#{key}' was not written because its value is nil.")
       nil
@@ -110,7 +110,7 @@ module Langfuse
       Langfuse.configuration.logger.warn("Langfuse: A metadata key is not JSON-serializable. Dropping key.")
       nil
     end
-    private_class_method :member
+    private_class_method :member_text
 
     def self.fallback(subject)
       Langfuse.configuration.logger.warn("Langfuse: #{subject} is not JSON-serializable. Replacing value.")

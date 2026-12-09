@@ -290,7 +290,7 @@ RSpec.describe "Metadata encoding" do
     remote = OpenTelemetry::Baggage.set_value("langfuse_metadata_deeper", "[#{deep}]", context: remote)
     remote = OpenTelemetry::Baggage.set_value("langfuse_metadata_tier", "pro", context: remote)
     OpenTelemetry::Context.with_current(remote) do
-      Langfuse.observe("receiver") { |span| expect(decoded(span)).to eq("tier" => "pro") }
+      Langfuse.observe("receiver") { |span| expect(decoded(span)).to eq("a" => "Infinity", "tier" => "pro") }
     end
   end
 
@@ -311,6 +311,8 @@ RSpec.describe "Metadata encoding" do
   it "writes one member for keys that are equal as text, with the last value" do
     attributes = Langfuse::MetadataEncoding.attributes({ "name" => "first", other: 1, name: "last" }, "metadata")
     expect(attributes).to eq("metadata" => '{"name":"last","other":1}')
+    expect(Langfuse::MetadataEncoding.attributes({ "name" => "first", other: 1, name: nil }, "metadata"))
+      .to eq("metadata" => '{"other":1}')
     nested = { outer: { "name" => "first", name: "last" } }
     expect(Langfuse::MetadataEncoding.attributes(nested, "metadata")).to eq("metadata" => '{"outer":{"name":"last"}}')
   end

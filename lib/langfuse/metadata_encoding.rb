@@ -132,11 +132,12 @@ module Langfuse
     end
     private_class_method :decode_baggage_value
 
-    # The existing value can be remote baggage. If the merge cannot be encoded, the replacement wins.
+    # The existing value can be remote baggage, so it gets the value rules too.
+    # If the merge still cannot be encoded, the replacement wins.
     def self.merge_metadata_objects(existing, replacement)
       return replacement unless existing
 
-      previous = JSON.parse(existing)
+      previous = MetadataJson.safe_value(JSON.parse(existing))
       updated = JSON.parse(replacement)
       previous.is_a?(Hash) && updated.is_a?(Hash) ? JSON.generate(previous.merge(updated)) : replacement
     rescue JSON::JSONError, TypeError
