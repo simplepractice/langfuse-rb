@@ -124,10 +124,11 @@ module Langfuse
     private_class_method :propagated_entry
 
     # A remote number such as 1e999 parses to Infinity, which JSON cannot carry.
+    # Text that is not JSON is a legacy string. JSON that is nested too deep is not: the entry is dropped.
     def self.decode_baggage_value(value)
       MetadataJson.safe_value(JSON.parse(value))
-    rescue JSON::ParserError
-      value
+    rescue JSON::ParserError => e
+      e.is_a?(JSON::NestingError) ? raise : value
     end
     private_class_method :decode_baggage_value
 

@@ -18,7 +18,8 @@ module Langfuse
 
     # Replace the values that JSON or JavaScript cannot carry, as the Python and
     # JavaScript SDKs do: non-finite floats and integers outside the safe range become strings.
-    # An object with as_json is replaced with that form, at any depth.
+    # An object with as_json is replaced with that form, at any depth. Hash keys become
+    # text, so that "a" and :a give one member with the last value.
     # @param value [Object] Metadata value
     # @param depth [Integer] Current nesting depth
     # @return [Object] A copy that is safe to encode
@@ -27,7 +28,7 @@ module Langfuse
       raise JSON::NestingError, "nesting of #{depth} is too deep" if depth > MAX_NESTING
 
       case value
-      when Hash then value.transform_values { |nested| safe_value(nested, depth + 1) }
+      when Hash then value.to_h { |key, nested| [key.to_s, safe_value(nested, depth + 1)] }
       when Array then value.map { |nested| safe_value(nested, depth + 1) }
       else safe_leaf(value, depth)
       end
