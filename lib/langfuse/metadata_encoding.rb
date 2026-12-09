@@ -106,7 +106,7 @@ module Langfuse
     def self.legacy_propagation_values(metadata)
       prefix = OtelAttributes::TRACE_METADATA
       OtelAttributes.flatten_metadata(metadata, prefix).to_h do |key, value|
-        [key.delete_prefix("#{prefix}."), value.freeze]
+        [key.delete_prefix("#{prefix}."), -value]
       end
     end
     private_class_method :legacy_propagation_values
@@ -150,12 +150,13 @@ module Langfuse
     end
     private_class_method :warn_dropped_value
 
-    # JSON mode keeps the encoded text; legacy mode keeps a frozen copy to flatten.
+    # JSON mode keeps the encoded text. Legacy mode keeps the value, which is then
+    # flattened with the rules of legacy observation metadata.
     def self.propagation_wire_value(key, value)
       return warn_dropped_value(key, "is nil") if value.nil?
 
-      encoded = MetadataJson.value_text(value, "Propagated attribute 'metadata.#{key}'")
-      json? ? encoded.freeze : JSON.parse(encoded, freeze: true)
+      subject = "Propagated attribute 'metadata.#{key}'"
+      json? ? MetadataJson.value_text(value, subject).freeze : MetadataJson.encodable_value(value, subject)
     end
     private_class_method :propagation_wire_value
   end

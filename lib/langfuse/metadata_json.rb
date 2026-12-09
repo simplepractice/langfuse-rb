@@ -42,8 +42,9 @@ module Langfuse
       return if metadata.nil?
       return value_text(metadata, "Metadata value") unless metadata.is_a?(Hash)
 
-      members = metadata.filter_map { |key, value| member_text(key, value) }
-      "{#{members.join(',')}}" unless members.empty?
+      # Keys are compared as text, so that "a" and :a give one member; the last value is used.
+      members = metadata.filter_map { |key, value| member(key, value) }.to_h
+      "{#{members.map { |name, text| "#{name}:#{text}" }.join(',')}}" unless members.empty?
     end
 
     # Legacy attribute text for a non-string value. Strings stay raw in legacy mode,
@@ -68,6 +69,17 @@ module Langfuse
       encode(fallback(subject))
     end
 
+    # Check a value that is written in another form, such as flattened legacy paths.
+    # @param value [Object] Metadata value
+    # @param subject [String] Name of the value, used only in the warning
+    # @return [Object] The value, or {SERIALIZATION_FALLBACK} if it cannot be encoded
+    def self.encodable_value(value, subject)
+      encode(value)
+      value
+    rescue StandardError
+      fallback(subject)
+    end
+
     # One encoder for every path. ActiveSupport's to_json escapes <, > and &, which
     # changes the text and its length; JSON.generate gives the same text with and without it.
     def self.encode(value)
@@ -88,8 +100,8 @@ module Langfuse
     private_class_method :safe_leaf
 
     # The warning does not show a key that cannot be encoded: its bytes are not valid text.
-    def self.member_text(key, value)
-      return "#{JSON.generate(key.to_s)}:#{value_text(value, "Metadata key '#{key}'")}" unless value.nil?
+    def self.member(key, value)
+      return [JSON.generate(key.to_s), value_text(value, "Metadata key '#{key}'")] unless value.nil?
 
       Langfuse.configuration.logger.debug("Langfuse: Metadata key '#{key}' was not written because its value is nil.")
       nil
@@ -97,7 +109,7 @@ module Langfuse
       Langfuse.configuration.logger.warn("Langfuse: A metadata key is not JSON-serializable. Dropping key.")
       nil
     end
-    private_class_method :member_text
+    private_class_method :member
 
     def self.fallback(subject)
       Langfuse.configuration.logger.warn("Langfuse: #{subject} is not JSON-serializable. Replacing value.")

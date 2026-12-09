@@ -307,6 +307,33 @@ RSpec.describe "Metadata encoding" do
     end
   end
 
+  it "writes one member for keys that are equal as text, with the last value" do
+    attributes = Langfuse::MetadataEncoding.attributes({ "name" => "first", other: 1, name: "last" }, "metadata")
+    expect(attributes).to eq("metadata" => '{"name":"last","other":1}')
+  end
+
+  it "gives a legacy propagated value the same text as legacy observation metadata" do
+    Langfuse.configuration.metadata_encoding = :legacy
+    record = Class.new do
+      def as_json(*) = { "id" => 7 }
+      def to_s = "record-7"
+    end.new
+    text = +"mutable"
+    values = { record: record, nested: { record: record }, list: [record], text: text }
+    Langfuse.propagate_attributes(metadata: values) do
+      Langfuse.observe("root", metadata: values) do |span|
+        attributes = span.otel_span.attributes
+        %w[record nested.record list text].each do |path|
+          expect(attributes.fetch("langfuse.trace.metadata.#{path}"))
+            .to eq(attributes.fetch("langfuse.observation.metadata.#{path}"))
+        end
+        expect(attributes).to include("langfuse.trace.metadata.record" => "record-7",
+                                      "langfuse.trace.metadata.list" => '[{"id":7}]')
+      end
+    end
+    expect(text).not_to be_frozen
+  end
+
   it "accepts unquoted legacy baggage strings when JSON parsing fails" do
     context = OpenTelemetry::Baggage.set_value("langfuse_metadata_region", "us-east")
     OpenTelemetry::Context.with_current(context) do
