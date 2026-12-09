@@ -29,9 +29,10 @@ module Langfuse
     # @return [Hash<String, String>, nil] Frozen encoded values, or nil when none survive validation
     # @raise [NoMethodError] if metadata is not a hash
     def self.propagation_values(metadata)
-      values = metadata.each_with_object({}) do |(key, value), result|
+      # Keys are compared as text first, as they are for observation metadata.
+      values = metadata.transform_keys(&:to_s).each_with_object({}) do |(key, value), result|
         wire_value = propagation_wire_value(key, value)
-        result[key.to_s] = wire_value unless wire_value.nil?
+        result[key] = wire_value unless wire_value.nil?
       end
       values = legacy_propagation_values(values) unless json?
       values.select! { |key, value| within_propagation_limit?(key, value) }

@@ -313,6 +313,9 @@ RSpec.describe "Metadata encoding" do
     expect(attributes).to eq("metadata" => '{"name":"last","other":1}')
     expect(Langfuse::MetadataEncoding.attributes({ "name" => "first", other: 1, name: nil }, "metadata"))
       .to eq("metadata" => '{"other":1}')
+    Langfuse.propagate_attributes(metadata: { "name" => "first", other: 1, name: nil }) do
+      Langfuse.observe("root") { |span| expect(decoded(span)).to eq("other" => 1) }
+    end
     nested = { outer: { "name" => "first", name: "last" } }
     expect(Langfuse::MetadataEncoding.attributes(nested, "metadata")).to eq("metadata" => '{"outer":{"name":"last"}}')
   end
