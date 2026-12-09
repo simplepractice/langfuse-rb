@@ -97,6 +97,12 @@ kept. In JSON mode a top-level key that cannot be encoded is dropped with a
 warning. In JSON mode this applies to each top-level key. In legacy mode it applies
 to each array, which was omitted without a log line before.
 
+An object that responds to `as_json` is encoded in that form at any depth. With
+ActiveSupport loaded, a `Time` thus becomes an ISO 8601 string and a model becomes
+its attributes. The JSON text does not use the HTML escapes of ActiveSupport
+(`<`, `>`, and `&` stay as they are), so the text and its length are the same
+with and without Rails.
+
 ## Propagation and baggage
 
 Propagated metadata accepts JSON-serializable values in both modes. Values are
@@ -131,6 +137,8 @@ Inbound baggage is untrusted input. In both modes, the receiver drops a Langfuse
 baggage entry whose key or value is not valid UTF-8 and keeps the other entries.
 This applies to metadata, user ID, session ID, tags, and the other propagated
 fields. Span creation never raises, and the export batch is not lost.
+In JSON mode, the receiver also drops a metadata entry that cannot be encoded
+in the metadata object, such as a value nested deeper than the JSON limit.
 A JSON-mode receiver applies the value rules above to decoded baggage: a number
 such as `1e999` is stored as the string `"Infinity"`.
 Legacy mode uses the same flattened paths and string values for context and

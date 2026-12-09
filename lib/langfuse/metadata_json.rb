@@ -18,9 +18,10 @@ module Langfuse
 
     # Replace the values that JSON or JavaScript cannot carry, as the Python and
     # JavaScript SDKs do: non-finite floats and integers outside the safe range become strings.
+    # An object with as_json is replaced with that form, at any depth.
     # @param value [Object] Metadata value
     # @param depth [Integer] Current nesting depth
-    # @return [Object] A copy that is safe to encode; other objects are returned unchanged
+    # @return [Object] A copy that is safe to encode
     # @raise [JSON::NestingError] if the value is circular or nested deeper than the JSON limit
     def self.safe_value(value, depth = 0)
       raise JSON::NestingError, "nesting of #{depth} is too deep" if depth > MAX_NESTING
@@ -28,7 +29,7 @@ module Langfuse
       case value
       when Hash then value.transform_values { |nested| safe_value(nested, depth + 1) }
       when Array then value.map { |nested| safe_value(nested, depth + 1) }
-      else safe_scalar(value)
+      else safe_leaf(value, depth)
       end
     end
 
@@ -51,7 +52,7 @@ module Langfuse
     # @param key [String] Attribute key, used only in the warning
     # @return [String] JSON text, or {SERIALIZATION_FALLBACK}
     def self.legacy_text(value, key)
-      safe_value(value).to_json
+      encode(value)
     rescue StandardError
       fallback("Metadata key '#{key}'")
     end
@@ -62,23 +63,33 @@ module Langfuse
     # @param subject [String] Name of the value, used only in the warning
     # @return [String] JSON text
     def self.value_text(value, subject)
-      safe_value(value).to_json
+      encode(value)
     rescue StandardError
-      fallback(subject).to_json
+      encode(fallback(subject))
     end
 
-    def self.safe_scalar(value)
-      unsafe = case value
-               when Float then !value.finite?
-               when Integer then value.abs > MAX_SAFE_INTEGER
-               end
-      unsafe ? value.to_s : value
+    # One encoder for every path. ActiveSupport's to_json escapes <, > and &, which
+    # changes the text and its length; JSON.generate gives the same text with and without it.
+    def self.encode(value)
+      JSON.generate(safe_value(value))
     end
-    private_class_method :safe_scalar
+    private_class_method :encode
+
+    # Core scalars are checked first: ActiveSupport defines as_json on them, and
+    # its form of a non-finite float is nil.
+    def self.safe_leaf(value, depth)
+      case value
+      when Float then value.finite? ? value : value.to_s
+      when Integer then value.abs > MAX_SAFE_INTEGER ? value.to_s : value
+      when String, Symbol, true, false, nil then value
+      else value.respond_to?(:as_json) ? safe_value(value.as_json, depth + 1) : value
+      end
+    end
+    private_class_method :safe_leaf
 
     # The warning does not show a key that cannot be encoded: its bytes are not valid text.
     def self.member_text(key, value)
-      return "#{key.to_s.to_json}:#{value_text(value, "Metadata key '#{key}'")}" unless value.nil?
+      return "#{JSON.generate(key.to_s)}:#{value_text(value, "Metadata key '#{key}'")}" unless value.nil?
 
       Langfuse.configuration.logger.debug("Langfuse: Metadata key '#{key}' was not written because its value is nil.")
       nil

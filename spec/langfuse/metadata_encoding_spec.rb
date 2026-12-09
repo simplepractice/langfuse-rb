@@ -283,6 +283,30 @@ RSpec.describe "Metadata encoding" do
     end
   end
 
+  it "does not raise during span creation when inbound baggage cannot be encoded as one object" do
+    deep = "#{'[' * 100}1#{']' * 100}"
+    remote = OpenTelemetry::Baggage.set_value("langfuse_metadata", '{"a":1e999}')
+    remote = OpenTelemetry::Baggage.set_value("langfuse_metadata_deep", deep, context: remote)
+    remote = OpenTelemetry::Baggage.set_value("langfuse_metadata_tier", "pro", context: remote)
+    OpenTelemetry::Context.with_current(remote) do
+      Langfuse.observe("receiver") { |span| expect(decoded(span)).to eq("tier" => "pro") }
+    end
+  end
+
+  it "encodes with as_json and without the HTML escapes of an application JSON encoder" do
+    timestamp = Class.new do
+      def as_json(*) = "2026-01-02T00:00:00Z"
+      def to_json(*) = '"\\u003cescaped\\u003e"'
+    end.new
+    Langfuse.propagate_attributes(metadata: { at: timestamp }) do
+      Langfuse.observe("root", metadata: { at: [timestamp], url: "a&b<c>" }) do |span|
+        expect(decoded(span)).to eq("at" => "2026-01-02T00:00:00Z")
+        expect(span.otel_span.attributes.fetch("langfuse.observation.metadata"))
+          .to eq('{"at":["2026-01-02T00:00:00Z"],"url":"a&b<c>"}')
+      end
+    end
+  end
+
   it "accepts unquoted legacy baggage strings when JSON parsing fails" do
     context = OpenTelemetry::Baggage.set_value("langfuse_metadata_region", "us-east")
     OpenTelemetry::Context.with_current(context) do

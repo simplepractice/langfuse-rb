@@ -62,8 +62,7 @@ module Langfuse
         next unless key.start_with?(prefix)
 
         result.delete(key)
-        name = key.delete_prefix(prefix)
-        metadata[name] = decode_baggage_value(value) if json_encodable_entry?(name, value)
+        metadata.merge!(propagated_entry(key.delete_prefix(prefix), value))
       end
       return result if metadata.empty?
 
@@ -112,15 +111,17 @@ module Langfuse
     end
     private_class_method :legacy_propagation_values
 
+    # Check the decoded entry at the depth it has in the object, so that the object always encodes.
     # Logs at debug, without the value: a remote caller controls how often this fires.
-    def self.json_encodable_entry?(name, value)
-      JSON.generate(name => value)
-      true
-    rescue JSON::GeneratorError, EncodingError
+    def self.propagated_entry(name, value)
+      entry = { name => decode_baggage_value(value) }
+      JSON.generate(entry)
+      entry
+    rescue JSON::JSONError, EncodingError
       Langfuse.configuration.logger.debug("Langfuse: Baggage metadata entry is not valid JSON text. Dropping entry.")
-      false
+      {}
     end
-    private_class_method :json_encodable_entry?
+    private_class_method :propagated_entry
 
     # A remote number such as 1e999 parses to Infinity, which JSON cannot carry.
     def self.decode_baggage_value(value)
@@ -130,13 +131,14 @@ module Langfuse
     end
     private_class_method :decode_baggage_value
 
+    # The existing value can be remote baggage. If the merge cannot be encoded, the replacement wins.
     def self.merge_metadata_objects(existing, replacement)
       return replacement unless existing
 
       previous = JSON.parse(existing)
       updated = JSON.parse(replacement)
       previous.is_a?(Hash) && updated.is_a?(Hash) ? JSON.generate(previous.merge(updated)) : replacement
-    rescue JSON::ParserError, TypeError
+    rescue JSON::JSONError, TypeError
       replacement
     end
     private_class_method :merge_metadata_objects
