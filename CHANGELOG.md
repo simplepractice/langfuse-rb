@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
+
+### Changed
+- `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).
+- Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
+- A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).
+- Inbound Langfuse baggage entries that are not valid UTF-8 are dropped instead of failing the export batch (#133).
+
 ## [0.12.4] - 2026-10-12
 
 ### Fixed
