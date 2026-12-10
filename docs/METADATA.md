@@ -17,43 +17,58 @@ Langfuse.propagate_attributes(metadata: { tenant: { tier: "pro" }, retries: 2, c
 end
 ```
 
-Select the encoding before starting work. Do not change it inside an active
-observation or propagation scope. This setting applies to observation, trace,
-experiment, and experiment-item metadata. Score and dataset HTTP payloads are
-unaffected.
+The setting applies to observation, trace, experiment, and experiment-item
+metadata. Score and dataset HTTP payloads are unaffected. Select the encoding
+before starting work; do not change it inside an active observation or
+propagation scope.
 
 ## Backend contract
 
-Langfuse's per-key JSON decoding currently recognizes Python SDK v5+ and
-JavaScript SDK v6+, not Ruby. Changing the Ruby version or ingestion-version
-header does not enable it. The Ruby SDK continues to identify itself as `ruby`
-with its actual gem version and `langfuse-rb` instrumentation scope.
+Langfuse decodes per-key JSON metadata only for Python SDK v5+ and JavaScript
+SDK v6+. The Ruby SDK keeps its own identity (`ruby`, its gem version, and the
+`langfuse-rb` scope), so JSON mode sends one complete JSON object in each base
+attribute instead: `langfuse.observation.metadata`, `langfuse.trace.metadata`,
+`langfuse.experiment.metadata`, and `langfuse.experiment.item.metadata`. The
+backend parses these objects for any SDK.
 
-JSON mode instead sends a complete JSON object in each base attribute:
-`langfuse.observation.metadata`, `langfuse.trace.metadata`,
-`langfuse.experiment.metadata`, and `langfuse.experiment.item.metadata`.
-The backend parses these objects independently of SDK identity. No Python or
-JavaScript identity override or backend allowlist change is required.
+This was checked against Langfuse Cloud **4.78.0**, **4.86.0**, and **4.95.0**
+(identified by the health endpoint), with CLI readback and metadata filters.
+Older self-hosted versions are not verified; keep the default mode until the
+same checks pass on your deployment.
 
-This contract was checked against Langfuse Cloud **4.78.0**, **4.86.0**, and **4.95.0**, including CLI
-readback and metadata filters. Older self-hosted versions have not been verified;
-keep the default mode until the same checks pass on your deployment. Do not
-infer Ruby compatibility from the Python SDK's minimum server version.
+Backend source, pinned to the revision inspected:
+[SDK identities and version gate](https://github.com/langfuse/langfuse/blob/46194ed28deccb23b569e5c2e3be6e0bab048053/packages/shared/src/server/ingestion/ingestionAttribution.ts),
+[object parsing and experiment extraction](https://github.com/langfuse/langfuse/blob/46194ed28deccb23b569e5c2e3be6e0bab048053/packages/shared/src/server/otel/OtelIngestionProcessor.ts).
 
-Source references, pinned to the backend revision inspected:
+## Value rules
 
-- [SDK identities and JSON-decoding version gate](https://github.com/langfuse/langfuse/blob/46194ed28deccb23b569e5c2e3be6e0bab048053/packages/shared/src/server/ingestion/ingestionAttribution.ts)
-- [Object parsing, prefixed attributes, and experiment extraction](https://github.com/langfuse/langfuse/blob/46194ed28deccb23b569e5c2e3be6e0bab048053/packages/shared/src/server/otel/OtelIngestionProcessor.ts)
+Both modes follow the value rules of the Python and JavaScript SDKs:
 
-The source revision establishes the implementation contract; the Cloud runtime
-was identified by its health endpoint, not by a deployed commit SHA.
+- `NaN`, `Infinity`, and `-Infinity` become strings at any depth.
+- An integer outside ±(2^53 − 1) becomes its decimal string.
+- A value that cannot be encoded (a circular structure or invalid UTF-8) becomes
+  `<failed to serialize>`, with a warning that names the key. The other keys are
+  kept. JSON mode replaces the top-level key; legacy mode replaces the array.
+- A nil value under a top-level key is not written, so it does not clear an
+  earlier value. Nested nil leaves are kept in JSON mode and omitted in legacy mode.
+
+Where the SDK writes JSON text (JSON mode and legacy arrays), these rules also
+apply. Legacy scalar leaves use `to_s`.
+
+- An object that responds to `as_json` is encoded in that form at any depth. With
+  ActiveSupport, a `Time` becomes an ISO 8601 string and a model becomes its attributes.
+- `<`, `>`, and `&` are not escaped, so the text and its length are the same
+  with and without Rails.
+- Keys are compared as text: `"a"` and `:a` give one member with the last value.
+  In JSON mode, a top-level key that cannot be encoded is dropped with a warning.
+
+Top-level metadata should be a hash; the backend does not retain a primitive.
 
 ## Stored values and filters
 
-SDK preservation is distinct from server storage and API presentation. On the
-verified server, nested objects become dotted metadata paths and stored leaves
-are strings. The observations API parses JSON-looking leaves on readback;
-experiment APIs return the stored strings.
+The server stores nested objects as dotted paths with string leaves. The
+observations API parses JSON-looking leaves on readback; experiment APIs return
+the stored strings.
 
 | JSON input | Observations API | Experiment API | Equality filter value |
 | --- | --- | --- | --- |
@@ -68,96 +83,75 @@ experiment APIs return the stored strings.
 | `null` under a top-level key | Not stored | Not stored | Not applicable |
 | `null` under a nested key | `""` | `""` | `""` |
 
-Thus, numeric-looking strings and numbers cannot be distinguished by these
-stored metadata filters. A nested null leaf is not returned as Ruby `nil`; nulls inside
-arrays remain null. Numeric and boolean range/type comparisons are not provided
-by this encoding change. Use `stringObject` metadata filters with string values
-on the observations endpoint. The verified public experiments endpoint rejects
-metadata filters; its supported filter columns are `id`, `name`, and `datasetId`.
+Before you opt in, review saved filters, null checks, and consumers of raw
+OpenTelemetry attributes:
 
-Legacy mode recursively flattens hashes, serializes arrays, stringifies scalar
-leaves, and omits nil leaves. JSON mode omits a nil value under a top-level key,
-as the Python and JavaScript SDKs do. It keeps nested nil leaves on the wire, so
-new data can contain empty-string leaves after ingestion. Existing data is not rewritten.
-Review saved filters, null/missing checks, and consumers of raw OpenTelemetry
-attributes before opting in. Top-level metadata should be a hash; the backend
-does not retain primitive top-level metadata.
+- Filters cannot distinguish `"123"` from `123`. Use `stringObject` filters with
+  string values on the observations endpoint; numeric and boolean comparisons
+  are not available.
+- The public experiments endpoint rejects metadata filters. It supports `id`,
+  `name`, and `datasetId`.
+- A nested nil is stored as `""`, not as a missing key. Existing data is not rewritten.
 
-In JSON mode, updates merge top-level metadata keys. Replacing a nested key replaces its
-entire value. A nil value under a top-level key is not written, so it does not
-change or clear an earlier value. An omitted metadata argument does not change it. Legacy updates continue to merge
-flattened paths. Concurrent SDK updates to one span preserve independent keys.
+## Updates
 
-Both modes follow the value rules of the Python and JavaScript SDKs. `NaN`,
-`Infinity`, and `-Infinity` become strings at any depth. An integer outside the
-JavaScript safe range of ±(2^53 − 1) becomes its decimal string. A value that
-still cannot be encoded (a circular structure or invalid UTF-8) is replaced
-with `<failed to serialize>` and a warning names the key; the other keys are
-kept. In JSON mode a top-level key that cannot be encoded is dropped with a
-warning. In JSON mode this applies to each top-level key. In legacy mode it applies
-to each array, which was omitted without a log line before.
-
-An object that responds to `as_json` is encoded in that form at any depth. With
-ActiveSupport loaded, a `Time` thus becomes an ISO 8601 string and a model becomes
-its attributes. The JSON text does not use the HTML escapes of ActiveSupport
-(`<`, `>`, and `&` stay as they are), so the text and its length are the same
-with and without Rails.
+In JSON mode, an update merges top-level keys and replaces the whole value of
+each key that it names. Legacy updates merge flattened paths. An omitted
+metadata argument changes nothing. Concurrent SDK updates to one span keep
+their independent keys.
 
 ## Propagation and baggage
 
-Propagated metadata accepts JSON-serializable values in both modes. Values are
-copied and frozen when the scope is entered, so later caller mutation does not
-change the propagated context. Nested scopes merge top-level keys in JSON mode
-and flattened paths in legacy mode. Both restore the outer context for
-subsequent children.
+Propagated metadata accepts JSON values in both modes. Values are captured when
+the scope is entered, so later mutation by the caller has no effect. A nested
+scope merges top-level keys (JSON mode) or flattened paths (legacy mode), and
+the outer scope is restored afterwards.
 
-In JSON mode, the 200-character limit applies to each encoded value, including
-quotes and escapes. A plain string can contain at most 198 characters. Legacy
-mode applies the limit after flattening: string leaves can contain 200 characters,
-and arrays use their JSON length. A larger nested object is accepted when its
-individual leaves fit. Oversized encoded values are dropped with a warning.
-A nil value drops the containing top-level entry with a warning; valid sibling
-entries still propagate. Non-finite numbers and unsafe integers propagate as
-strings. A value that cannot be encoded, such as a circular structure, does not
-drop its entry: the whole top-level key propagates as `<failed to serialize>`
-with a warning, as it does in the Python and JavaScript SDKs. In legacy mode
-this replaces the flattened paths below that key with one string. The
-placeholder is a normal value. It is set on each span in the scope, it matches
-filters on that key, and with `as_baggage: true` it is sent to downstream services.
-Each warning names the key as `metadata.<key>`. The warnings for dropped values
-use the same wording as the Python and JavaScript SDKs. In legacy mode the key
-of an oversized value is the flattened path.
+| Input | Result |
+| --- | --- |
+| Value over 200 characters | Dropped with a warning |
+| Nil value | Dropped with a warning |
+| Value that cannot be encoded | The whole top-level key propagates as `<failed to serialize>`, with a warning |
+| Empty or fully rejected metadata | No attributes; an inherited scope is not replaced |
 
-With `as_baggage: true`, JSON mode encodes each `langfuse_metadata_<key>` value as
-JSON, including strings. The receiving Ruby SDK reconstructs the object metadata
-attribute. Configure the same mode at both ends. Legacy unquoted strings that
-are not valid JSON remain strings, but unquoted `123`, `false`, or `null` are
-ambiguous to a JSON-mode receiver. Coordinate migration with other services.
-Inbound baggage is untrusted input. In both modes, the receiver drops a Langfuse
-baggage entry whose key or value is not valid UTF-8 and keeps the other entries.
-This applies to metadata, user ID, session ID, tags, and the other propagated
-fields. Span creation never raises, and the export batch is not lost.
-In JSON mode, the receiver also drops a metadata entry that cannot be encoded
-in the metadata object, such as a value nested deeper than the JSON limit.
-A JSON-mode receiver applies the value rules above to decoded baggage: a number
-such as `1e999` is stored as the string `"Infinity"`.
-Legacy mode uses the same flattened paths and string values for context and
-baggage. For example, `{ tenant: { tier: "pro" } }` becomes the baggage entry
-`langfuse_metadata_tenant.tier=pro`; arrays remain JSON strings. This keeps local
-children and baggage-only receivers consistent. Empty or fully rejected metadata
-does not create attributes or replace an inherited scope.
+- JSON mode measures the encoded value, including quotes and escapes, so a plain
+  string can contain 198 characters. Legacy mode measures each flattened leaf:
+  200 characters for a string, the JSON length for an array.
+- Warnings name the key as `metadata.<key>` (the flattened path for a legacy
+  length warning). Warnings for dropped values use the wording of the Python and
+  JavaScript SDKs.
+- The placeholder is a normal value: it is set on each span in the scope, it
+  matches filters on that key, and it travels in baggage.
+
+With `as_baggage: true`:
+
+- JSON mode sends each `langfuse_metadata_<key>` value as JSON text, strings
+  included, and the receiving Ruby SDK rebuilds the metadata object. Use the
+  same mode at both ends. A JSON-mode receiver keeps text that is not JSON as a
+  string, but unquoted `123`, `false`, or `null` from a legacy sender is ambiguous.
+- Legacy mode sends the flattened paths and strings that it sets on local
+  spans: `{ tenant: { tier: "pro" } }` becomes `langfuse_metadata_tenant.tier=pro`,
+  and arrays stay JSON strings.
+
+Inbound baggage is untrusted input. Span creation never raises, and the export
+batch is not lost:
+
+- Both modes drop a Langfuse baggage entry whose key or value is not valid
+  UTF-8, for every propagated field, and keep the other entries.
+- JSON mode also drops a metadata entry that cannot be encoded in the metadata
+  object, such as a value nested deeper than the JSON limit. It applies the
+  value rules to the rest: `1e999` is stored as `"Infinity"`.
 
 ## Masking and custom exporters
 
-`mask` still receives the original metadata object before encoding. Propagated
-metadata still bypasses this hook; redact it before propagation or use
-`mask_otel_spans`. Masking failures replace the entire metadata value, without
-merging old sensitive fields back into it. The backend may discard that scalar
-replacement, but the original metadata is not exported.
+`mask` receives the original metadata object before encoding. Propagated
+metadata bypasses this hook; redact it before propagation or use
+`mask_otel_spans`. A masking failure replaces the entire metadata value, so the
+original is not exported.
 
-Default legacy hooks keep their existing dotted attributes. In JSON mode,
-`should_export_span`, `mask_otel_spans`, and custom exporters see the complete
-JSON string at the base attribute. Update hooks before enabling the mode:
+Legacy hooks keep their dotted attributes. In JSON mode, `should_export_span`,
+`mask_otel_spans`, and custom exporters see the complete JSON string at the
+base attribute. Update hooks before you enable the mode:
 
 ```ruby
 Langfuse.configure do |config|
@@ -178,8 +172,7 @@ Langfuse.configure do |config|
 end
 ```
 
-Repeat for each metadata domain that your hook protects. Delete the base attribute
-to remove that domain entirely. Hook replacements must be serialized strings,
-not Ruby hashes. Manually added dotted metadata attributes can override object
-keys during ingestion, so inspect and redact those separately if your application
-adds them. Export hooks still operate on a copy and retain fail-closed behavior.
+Repeat this for each metadata domain that your hook protects, or delete the
+base attribute to remove the domain. Replacements must be JSON strings, not
+Ruby hashes. Dotted metadata attributes that your application adds by hand can
+override object keys during ingestion, so redact those separately.
