@@ -70,6 +70,9 @@ module Langfuse
     # @return [Integer] Number of events to batch before sending
     attr_accessor :batch_size
 
+    # @return [Integer] Maximum encoded bytes per default OTLP request before gzip
+    attr_accessor :otel_max_batch_size_bytes
+
     # @return [Integer] Interval in seconds to flush buffered events
     attr_accessor :flush_interval
 
@@ -162,6 +165,9 @@ module Langfuse
 
     # @return [Integer] Default number of events to batch before sending
     DEFAULT_BATCH_SIZE = 50
+
+    # @return [Integer] Maximum uncompressed OTLP request size (64 MiB)
+    DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES = 64 * 1024 * 1024
 
     # @return [Integer] Default flush interval in seconds
     DEFAULT_FLUSH_INTERVAL = 10
@@ -346,6 +352,8 @@ module Langfuse
       @prompt_cache_observer = nil
       @tracing_async = DEFAULT_TRACING_ASYNC
       @batch_size = env_integer("LANGFUSE_FLUSH_AT") || DEFAULT_BATCH_SIZE
+      @otel_max_batch_size_bytes =
+        env_integer("LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES") || DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
       @flush_interval = env_float("LANGFUSE_FLUSH_INTERVAL") || DEFAULT_FLUSH_INTERVAL
       @score_queue_capacity = DEFAULT_SCORE_QUEUE_CAPACITY
       @job_queue = DEFAULT_JOB_QUEUE
@@ -408,6 +416,10 @@ module Langfuse
     def validate_batching_settings!
       unless batch_size.is_a?(Integer) && batch_size.positive?
         raise ConfigurationError, "batch_size must be a positive Integer"
+      end
+
+      unless otel_max_batch_size_bytes.is_a?(Integer) && otel_max_batch_size_bytes.positive?
+        raise ConfigurationError, "otel_max_batch_size_bytes must be a positive Integer"
       end
 
       validate_positive_number!("flush_interval", flush_interval)

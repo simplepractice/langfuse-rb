@@ -54,6 +54,7 @@ See [Caching](CACHING.md) for refresh, invalidation, and backend behavior.
 | `environment` | `nil` | Default environment for observations and scores. |
 | `release` | `nil` or detected CI commit | Release attached to observations. |
 | `sample_rate` | `1.0` | Deterministic trace-ID sampling in `0.0..1.0`; also applies to trace-linked scores. |
+| `otel_max_batch_size_bytes` | `67108864` (64 MiB) | Positive integer. The default OTLP exporter measures each masked protobuf request before gzip. It halves oversized batches in order under one timeout. If one span still exceeds the cap, the exporter skips it, logs only sizes and counts the drop in `langfuse.otlp_exporter.oversized_spans`. Custom exporters and scores use their own limits. |
 | `batch_size` | `50` | Positive Integer: score flush threshold and maximum OpenTelemetry export batch size. Score requests also enforce the [API limits](SCORING.md#batching-behavior). |
 | `flush_interval` | `10` | Positive number of seconds between score flushes and scheduled trace exports. |
 | `score_queue_capacity` | `100_000` | Positive Integer: maximum pending asynchronous scores, including in-flight batches. A full queue drops the new score. |
@@ -135,6 +136,7 @@ reporter cleanup: shut down Langfuse first, then flush or close the reporter.
 | `LANGFUSE_SECRET_KEY` | `secret_key` |
 | `LANGFUSE_BASE_URL` | `base_url` |
 | `LANGFUSE_TIMEOUT` | `timeout`; integer seconds |
+| `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` | `otel_max_batch_size_bytes` (Integer) |
 | `LANGFUSE_FLUSH_AT` | `batch_size`; Integer |
 | `LANGFUSE_FLUSH_INTERVAL` | `flush_interval`; numeric seconds |
 | `LANGFUSE_TRACING_ENABLED` | `tracing_enabled`; case-insensitive `true` or `false` |

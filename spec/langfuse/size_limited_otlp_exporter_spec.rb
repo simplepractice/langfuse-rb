@@ -1,0 +1,79 @@
+# frozen_string_literal: true
+
+RSpec.describe Langfuse::SizeLimitedOtlpExporter do
+  let(:logger) { instance_double(Logger, warn: nil) }
+  let(:endpoint) { "https://example.test/api/public/otel/v1/traces" }
+  let(:tracer) { OpenTelemetry::SDK::Trace::TracerProvider.new.tracer("test") }
+  let(:bodies) { [] }
+
+  before do
+    stub_request(:post, endpoint).to_return do |request|
+      bodies << Zlib.gunzip(request.body)
+      { status: 200, body: "" }
+    end
+  end
+
+  def span(name, value = "雪" * 400)
+    span = tracer.start_span(name, attributes: { "payload" => value })
+    span.finish
+    span.to_span_data
+  end
+
+  def exporter(limit)
+    described_class.new(max_bytes: limit, logger: logger, endpoint: endpoint)
+  end
+
+  def encoded_size(spans)
+    exporter(1).send(:encode, spans).bytesize
+  end
+
+  it "sends an exact fit as one request" do
+    batch = [span("first"), span("second")]
+    size = encoded_size(batch)
+    expect(exporter(size).export(batch)).to eq(OpenTelemetry::SDK::Trace::Export::SUCCESS)
+    expect(bodies.map(&:bytesize)).to eq([size])
+  end
+
+  it "splits a request one byte over the limit and preserves order" do
+    batch = [span("first"), span("second")]
+    limit = encoded_size(batch) - 1
+    exporter(limit).export(batch)
+    expect(bodies.map(&:bytesize)).to all(be <= limit)
+    expect(bodies.size).to eq(2)
+    expect(bodies.first).to include("first")
+    expect(bodies.last).to include("second")
+  end
+
+  it "skips only oversized singletons without logging their payload or name" do
+    batch = [span("first"), span("private-name", "sensitive" * 100_000), span("third")]
+    exporter(2000).export(batch)
+    expect(bodies.size).to eq(2)
+    expect(bodies.first).to include("first")
+    expect(bodies.last).to include("third")
+    expect(logger).to have_received(:warn).with(/oversized.*limit 2000 bytes/).once
+    expect(logger).not_to have_received(:warn).with(/private-name|sensitive/)
+  end
+
+  it "shares a single timeout budget across split requests" do
+    limited = exporter(2000)
+    allow(limited).to receive(:monotonic_time).and_return(0, 1, 3)
+    expect(limited.export([span("first"), span("second")], timeout: 2)).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
+    expect(bodies.size).to eq(1)
+  end
+
+  it "propagates transport failure without resending a successful prefix" do
+    limited = exporter(2000)
+    allow(limited).to receive(:send_bytes).and_return(OpenTelemetry::SDK::Trace::Export::SUCCESS,
+                                                      OpenTelemetry::SDK::Trace::Export::FAILURE)
+    result = limited.export([span("first"), span("second"), span("third")])
+    expect(result).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
+    expect(limited).to have_received(:send_bytes).twice
+  end
+
+  it "does not export after shutdown" do
+    limited = exporter(2000)
+    limited.shutdown
+    expect(limited.export([span("late")])).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
+    expect(bodies).to be_empty
+  end
+end
