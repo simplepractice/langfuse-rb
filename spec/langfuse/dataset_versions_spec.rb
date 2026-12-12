@@ -61,13 +61,19 @@ RSpec.describe "Dataset versions and schemas" do
 
   it "preserves source filters and page selection with a timestamp string" do
     stub_items(page: 2, pages: 3, limit: 1, sourceTraceId: "trace", sourceObservationId: "observation")
-    items = client.list_dataset_items(dataset_name: "example", version: version, page: 2, limit: 1,
-                                      source_trace_id: "trace", source_observation_id: "observation")
+    items = client.list_dataset_items(
+      dataset_name: "example", version: "2026-05-03T04:30:00.123456-05:00", page: 2, limit: 1,
+      source_trace_id: "trace", source_observation_id: "observation"
+    )
     expect(items.map(&:id)).to eq(["row-2"])
   end
 
   it "rejects malformed or timezone-free versions before issuing requests" do
-    ["", "invalid", "2026-02-30T09:30:00Z", "2026-05-03T09:30:00", 42, false].each do |invalid|
+    invalid_versions = [
+      "", "invalid", "2026-02-30T09:30:00Z", "2026-05-03T09:30:00", 42, false,
+      "2026-05-03T09:30:00+25:00", "2026-05-03T09:30:00-04:61", "2026-05-03T24:00:00Z"
+    ]
+    invalid_versions.each do |invalid|
       expect { client.get_dataset("example", version: invalid) }.to raise_error(ArgumentError, /version/)
       expect { client.list_dataset_items(dataset_name: "example", version: invalid) }
         .to raise_error(ArgumentError, /version/)
