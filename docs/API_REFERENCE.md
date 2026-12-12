@@ -338,13 +338,14 @@ objects, persistence limits, and v4 attribution.
 ## URLs
 
 ```ruby
-client.project_id
+client.project_id(retry_if_missing: false)
 client.trace_url(trace_id)
 client.dataset_url(dataset_id)
 client.dataset_run_url(dataset_id:, dataset_run_id:)
 client.experiment_url(experiment_id)
 ```
 
-These return strings or nil if project lookup fails. The client attempts project
-lookup once and caches the outcome; creating an observation alone does not require
-this request.
+These return strings or nil if project lookup fails. URL helpers cache the
+lookup outcome. Pass `retry_if_missing: true` to retry a failed or empty lookup.
+Each experiment does this once at startup. Creating an observation alone does
+not require this request.

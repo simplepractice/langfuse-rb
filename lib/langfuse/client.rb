@@ -84,6 +84,7 @@ module Langfuse
       @config = config
       @api_client_mutex = Mutex.new
       @score_client_mutex = Mutex.new
+      @project_id_mutex = Mutex.new
       @project_id = nil
       # One-shot lookup: avoids repeated blocking API calls in URL helpers
       # (trace_url, dataset_url, dataset_run_url) when the project endpoint is down.
@@ -312,11 +313,14 @@ module Langfuse
     # Fetches the project ID from the API on first access and caches it.
     # Returns nil if the API call fails (URL generation is non-critical).
     #
+    # @param retry_if_missing [Boolean] Retry a failed or empty lookup once for this call
     # @return [String, nil] The Langfuse project ID
-    def project_id
-      return @project_id if @project_id_fetched
+    def project_id(retry_if_missing: false)
+      @project_id_mutex.synchronize do
+        return @project_id if @project_id || (@project_id_fetched && !retry_if_missing)
 
-      fetch_project_id
+        fetch_project_id
+      end
     end
 
     # Generate URL for viewing a trace in Langfuse UI
@@ -780,7 +784,8 @@ module Langfuse
     # @return [String, nil] the project ID, or nil on failure
     def fetch_project_id
       data = api_client.get_projects
-      @project_id = data.dig("data", 0, "id")
+      id = data.dig("data", 0, "id")
+      @project_id = id if id.is_a?(String) && !id.strip.empty?
     rescue StandardError
       nil
     ensure

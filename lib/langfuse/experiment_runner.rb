@@ -153,12 +153,12 @@ module Langfuse
     # @api private
     def resolve_experiment_ids(provided_id)
       validate_experiment_id!(provided_id)
+      project_id = @client.project_id(retry_if_missing: true) if Langfuse.configuration.trace_export_enabled?
       if provided_id || @dataset_ids.empty?
         shared_id = provided_id ? provided_id.dup.freeze : ExperimentAttributes.generate_experiment_id
         return { @dataset_ids.first => shared_id }
       end
 
-      project_id = @client.project_id if Langfuse.configuration.trace_export_enabled?
       @dataset_ids.to_h do |dataset_id|
         id = if project_id
                ExperimentAttributes.dataset_experiment_id(project_id, dataset_id, @run_name)

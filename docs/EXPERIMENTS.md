@@ -109,7 +109,8 @@ and `experiment_url`. These compatibility fields do not imply a legacy run exist
 
 Use the same `run_name:` on the same hosted dataset and project to reproduce
 the ID across workers. If the project lookup fails, the runner generates an ID
-and the results URL is unavailable. Local runs get a fresh ID and input-derived
+and the results URL is unavailable. The next run retries the lookup. Pass the
+first run's ID explicitly to continue it. Local runs get a fresh ID and input-derived
 item IDs. Pass a nonblank `experiment_id:` to group either kind of run explicitly.
 Repeating a run records new observations and scores. It does not skip completed items.
 
