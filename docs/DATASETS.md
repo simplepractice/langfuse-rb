@@ -52,7 +52,7 @@ dataset = client.create_dataset(
   expected_output_schema: { type: "string" }
 )
 item = client.create_dataset_item(dataset_name: dataset.name, input: "ruby", expected_output: "RUBY")
-snapshot = item.updated_at
+snapshot = item.version || raise("The server did not return an item version")
 pinned = client.get_dataset(dataset.name, version: snapshot)
 items = client.list_dataset_items(dataset_name: dataset.name, version: snapshot, limit: 25)
 result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase })
@@ -60,7 +60,9 @@ result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase }
 
 Choose a `Time` or RFC 3339 string with a timezone. Every page uses the same UTC
 timestamp. `pinned.version` and `item.dataset_version` on items read from that
-snapshot identify the selection. An item's own `version` identifies its revision.
+snapshot identify the selection. Use `item.version` to select the dataset as
+of that item's revision. A later edit can change `updated_at` on a historical
+item. Reuse `pinned.version` to reproduce the entire selected snapshot.
 The metadata endpoint returns current schemas and descriptions. Only the item
 list can read historical data, so pinned datasets ignore any embedded latest items.
 Omit `version:` for the latest items.

@@ -14,7 +14,10 @@ RSpec.describe "Dataset versions and schemas" do
 
   def stub_items(page:, pages:, limit: 50, **filters)
     body = {
-      data: [{ id: "row-#{page}", datasetId: "dataset", input: "original", version: "2026-04-01T00:00:00Z" }],
+      data: [
+        { id: "row-#{page}", datasetId: "dataset", input: "original",
+          version: "2026-04-01T00:00:00Z", updatedAt: "2026-05-04T00:00:00Z" }
+      ],
       meta: { totalPages: pages }
     }
     query = { datasetName: "example", page: page.to_s, limit: limit.to_s, version: version, **filters }
@@ -56,6 +59,7 @@ RSpec.describe "Dataset versions and schemas" do
     expect(pinned.items.map(&:id)).to eq(%w[row-1 row-2])
     expect(pinned.items.map(&:dataset_version)).to all(eq(pinned.version))
     expect(pinned.items.first.version).to eq(Time.utc(2026, 4, 1))
+    expect(pinned.items.first.updated_at).to eq(Time.utc(2026, 5, 4))
     expect(requests).to all(have_been_requested.once)
   end
 
