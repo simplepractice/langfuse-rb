@@ -13,7 +13,7 @@ module Langfuse
     # @yieldparam page [Hash] Complete response including the next cursor
     # @return [Enumerator, nil] Lazy page enumerator without a block, otherwise nil
     # @raise [ArgumentError] for invalid limits, timeout or missing query bounds
-    # @raise [ApiError] if a page cannot be fetched
+    # @raise [ApiError] if a page cannot be fetched or repeats the requested cursor
     def each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
       validate_scan_options!(limit, max_items, timeout)
       unless block_given?
@@ -27,13 +27,21 @@ module Langfuse
         page_size = remaining ? [limit, remaining].min : limit
         page = list_observations(**filters, cursor: cursor, limit: page_size, timeout: timeout)
         remaining -= page.fetch("data").size if remaining
-        cursor = page.dig("meta", "cursor")
+        cursor = next_observation_cursor(page, cursor)
         yield page
-        break if cursor.to_s.empty?
+        break unless cursor
       end
     end
 
     private
+
+    def next_observation_cursor(page, previous)
+      cursor = page.dig("meta", "cursor")
+      return if cursor.to_s.empty?
+      raise ApiError, "Observation cursor did not advance" if cursor == previous
+
+      cursor.dup
+    end
 
     def validate_observation_timeout!(timeout)
       return if timeout.is_a?(Numeric) && timeout.real? && timeout.finite? && timeout.positive?

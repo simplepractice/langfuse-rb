@@ -452,6 +452,16 @@ RSpec.describe Langfuse::ReadApi do
       expect(pages.map { |page| page["data"].size }).to eq([1, 0, 1])
     end
 
+    it "rejects a repeated continuation cursor instead of retrying an empty page indefinitely" do
+      stub_page(cursor: nil, limit: 2, ids: [1], next_cursor: "a")
+      stub_page(cursor: "a", limit: 1, ids: [], next_cursor: "a")
+      pages = client.each_observation_page(trace_id: "trace", fields: "core", limit: 2, max_items: 2)
+
+      expect(pages.next["data"]).to eq([{ "id" => 1 }])
+      expect { pages.next }.to raise_error(Langfuse::ApiError, /cursor/)
+      expect(a_request(:get, %r{/observations})).to have_been_made.twice
+    end
+
     it "requests only the remaining rows and resumes from the unmodified cursor" do
       stub_page(cursor: "start", limit: 2, ids: [1, 2], next_cursor: "a")
       stub_page(cursor: "a", limit: 1, ids: [], next_cursor: "b")
