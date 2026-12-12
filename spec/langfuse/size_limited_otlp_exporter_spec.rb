@@ -20,7 +20,7 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
   end
 
   def exporter(limit)
-    described_class.new(max_bytes: limit, logger: logger, endpoint: endpoint)
+    described_class.new(max_bytes: limit, logger: logger, endpoint: endpoint, compression: "gzip")
   end
 
   def encoded_size(spans)
