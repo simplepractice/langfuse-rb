@@ -57,7 +57,7 @@ Langfuse::Evaluation.new(
 Evaluation types are `:numeric`, `:boolean`, and `:categorical`. Text notes and
 corrections belong to the general [Scoring](SCORING.md) API.
 
-Run evaluators receive all results through `item_results:`:
+Run evaluators receive this call's results for the primary experiment through `item_results:`.
 
 ```ruby
 completion_rate = lambda do |item_results:|
@@ -114,6 +114,10 @@ first run's ID explicitly to continue it. Local runs get a fresh ID and input-de
 item IDs. Empty inputs have no item to supply a dataset ID and also get a fresh ID.
 Pass a nonblank `experiment_id:` to group either kind of run explicitly.
 Repeating a run records new observations and scores. It does not skip completed items.
+
+Sharing an ID does not combine evaluator inputs across calls. Each worker that
+sets `run_evaluators:` writes scores for its own items. For one overall score,
+omit run evaluators on workers and score the combined results once.
 
 Each hosted dataset gets its own ID by default. Local items and rows without a
 dataset ID share a separate generated ID. The result includes every item.

@@ -15,8 +15,8 @@ module Langfuse
     # @param items [Array<DatasetItemClient, Hash>] items to process
     # @param task [Proc] callable receiving an item, returning output
     # @param evaluators [Array<Proc>] item-level evaluators returning {Evaluation} or Array<{Evaluation}>
-    # @param run_evaluators [Array<Proc>] run-level evaluators receiving all item results and returning {Evaluation}
-    #   or Array<{Evaluation}>
+    # @param run_evaluators [Array<Proc>] Evaluators for this call's primary experiment results.
+    #   Return {Evaluation} or Array<{Evaluation}>.
     # @param metadata [Hash, nil] metadata attached to each trace
     # @param description [String, nil] run description for dataset run items
     # @param experiment_id [String, nil] Shared experiment ID for resumed runs
@@ -143,18 +143,12 @@ module Langfuse
       @logger.warn("Run score persistence failed for '#{evaluation.name}': #{e.message}")
     end
 
-    def validate_experiment_id!(id)
-      return if id.nil? || (id.is_a?(String) && !id.strip.empty?)
-
-      raise ArgumentError, "experiment_id must be a non-empty string"
-    end
-
     # The nil key groups local items separately from hosted datasets. Even an
     # empty run needs an identity for run evaluators. Scores can be enabled when
     # OpenTelemetry is disabled, so use the scoring client's telemetry setting.
     # @api private
     def assign_experiment_ids(provided_id)
-      validate_experiment_id!(provided_id)
+      ExperimentAttributes.validate_experiment_id!(provided_id)
       project_id = @client.project_id(retry_if_missing: true) if @client.config.telemetry_enabled?
       shared_id = provided_id.dup.freeze if provided_id
       dataset_ids = @items.map { |item| item_dataset_id(item) }.uniq

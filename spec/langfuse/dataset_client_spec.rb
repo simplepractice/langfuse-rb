@@ -221,6 +221,13 @@ RSpec.describe Langfuse::DatasetClient do
     end
 
     context "when dataset has no embedded items" do
+      it "rejects an invalid experiment ID before loading items" do
+        dataset = described_class.new(dataset_data, client: mock_client)
+        expect do
+          dataset.run_experiment(name: "test", task: :input.to_proc, experiment_id: false)
+        end.to raise_error(ArgumentError, /experiment_id/)
+      end
+
       it "fetches items via client before delegating to client.run_experiment" do
         fetched_items = [
           instance_double(Langfuse::DatasetItemClient, id: "item-1")

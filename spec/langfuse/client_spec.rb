@@ -2552,6 +2552,13 @@ RSpec.describe Langfuse::Client do
     context "with argument validation" do
       let(:task) { ->(_item) { "output" } }
 
+      it "rejects a blank experiment ID before requesting dataset items" do
+        expect do
+          client.run_experiment(name: "test", task: task, dataset_name: "ds", experiment_id: " ")
+        end.to raise_error(ArgumentError, /experiment_id/)
+        expect(a_request(:get, %r{/dataset-items})).not_to have_been_made
+      end
+
       it "raises ArgumentError when both data: and dataset_name: are provided" do
         expect do
           client.run_experiment(name: "test", task: task, data: [{ input: "x" }], dataset_name: "ds")

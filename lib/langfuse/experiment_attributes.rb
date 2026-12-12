@@ -10,6 +10,15 @@ module Langfuse
   module ExperimentAttributes
     ENVIRONMENT = "sdk-experiment"
 
+    # @param id [Object] Optional caller-supplied experiment ID
+    # @return [nil]
+    # @raise [ArgumentError] if the supplied ID is not a nonblank string
+    def self.validate_experiment_id!(id)
+      return if id.nil? || (id.is_a?(String) && !id.strip.empty?)
+
+      raise ArgumentError, "experiment_id must be a non-empty string"
+    end
+
     def self.generate_experiment_id
       SecureRandom.hex(8)
     end

@@ -679,7 +679,7 @@ module Langfuse
     #   use {DatasetItemClient#run} for direct span access.
     # @param description [String, nil] Optional run description
     # @param evaluators [Array<Proc>] Item-level evaluators
-    # @param run_evaluators [Array<Proc>] Run-level evaluators
+    # @param run_evaluators [Array<Proc>] Evaluators for this call's primary experiment results
     # @param metadata [Hash, nil] Optional metadata
     # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
     # @raise [ArgumentError] for invalid experiment IDs or data arguments
@@ -691,6 +691,7 @@ module Langfuse
       raise ArgumentError, "Provide either data: or dataset_name:, not both" if data && dataset_name
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
+      ExperimentAttributes.validate_experiment_id!(experiment_id)
       items = resolve_experiment_items(data, dataset_name)
 
       ExperimentRunner.new(
