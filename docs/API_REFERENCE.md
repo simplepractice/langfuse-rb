@@ -351,5 +351,5 @@ client.experiment_url(experiment_id)
 
 These return strings or nil if project lookup fails. URL helpers cache the
 lookup outcome. Pass `retry_if_missing: true` to retry a failed or empty lookup.
-Each experiment does this once at startup. Creating an observation alone does
-not require this request.
+Concurrent experiments share an in-flight lookup. URL helpers keep returning
+`nil` during a retry. Creating an observation alone does not require this request.

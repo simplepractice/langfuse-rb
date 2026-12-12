@@ -247,6 +247,25 @@ RSpec.describe Langfuse::ExperimentRunner do
         expect(ids).to eq(%w[shared shared shared])
       end
 
+      it "scores only rows that share the result identity, including all rows for an explicit ID" do
+        other = Langfuse::DatasetItemClient.new({ "id" => "other", "datasetId" => "ds-2" })
+        options = {
+          client: mock_client, name: "quality", run_name: "nightly", task: :input.to_proc,
+          items: [{ input: "local" }, dataset_items.first, other, dataset_items.last],
+          run_evaluators: [->(item_results:) { { name: "rows", value: item_results.size } }]
+        }
+
+        result = described_class.new(**options).execute
+        expect(result.item_results.size).to eq(4)
+        expect(result.run_evaluations.first.value).to eq(2)
+        expect(mock_client).to have_received(:create_score)
+          .with(hash_including(dataset_run_id: result.experiment_id, value: 2))
+
+        shared = described_class.new(**options, experiment_id: "shared").execute
+        expect(shared.run_evaluations.first.value).to eq(4)
+        expect(mock_client).to have_received(:create_score).with(hash_including(dataset_run_id: "shared", value: 4))
+      end
+
       it "keeps stable hosted score subjects when only OpenTelemetry is disabled" do
         ENV["OTEL_SDK_DISABLED"] = "true"
         config = Langfuse::Config.new

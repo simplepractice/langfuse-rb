@@ -57,7 +57,7 @@ Langfuse::Evaluation.new(
 Evaluation types are `:numeric`, `:boolean`, and `:categorical`. Text notes and
 corrections belong to the general [Scoring](SCORING.md) API.
 
-Run evaluators receive all results through `item_results:`:
+Run evaluators receive this call's results for the primary experiment through `item_results:`.
 
 ```ruby
 completion_rate = lambda do |item_results:|
@@ -115,10 +115,15 @@ item IDs. Empty inputs have no item to supply a dataset ID and also get a fresh 
 Pass a nonblank `experiment_id:` to group either kind of run explicitly.
 Repeating a run records new observations and scores. It does not skip completed items.
 
+Sharing an ID does not combine evaluator inputs across calls. Each worker that
+sets `run_evaluators:` writes scores for its own items. For one overall score,
+omit run evaluators on workers and score the combined results once.
+
 Each hosted dataset gets its own ID by default. Local items and rows without a
-dataset ID share a separate generated ID. When mixing inputs, the result and
-run scores refer to the first hosted dataset. Use separate calls to score each
-group independently. An explicit ID groups all inputs together.
+dataset ID share a separate generated ID. The result includes every item.
+When mixing inputs, the result ID refers to the first hosted dataset and run
+evaluators receive only the items recorded under that ID. Use separate calls
+to score groups independently, or pass an explicit ID to score all items together.
 
 Disabling only OpenTelemetry leaves run scoring enabled. The SDK still derives
 the hosted ID, but the experiment view needs exported items to display results.

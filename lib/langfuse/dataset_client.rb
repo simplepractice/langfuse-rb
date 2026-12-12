@@ -90,7 +90,7 @@ module Langfuse
     # @param task [Proc] callable receiving a {DatasetItemClient}, returning output
     # @param description [String, nil] optional run description
     # @param evaluators [Array<Proc>] item-level evaluators returning {Evaluation} or Array<{Evaluation}>
-    # @param run_evaluators [Array<Proc>] run-level evaluators receiving all item results and returning
+    # @param run_evaluators [Array<Proc>] Evaluators for this call's dataset items. Return
     #   {Evaluation} or Array<{Evaluation}>
     # @param metadata [Hash, nil] metadata attached to each trace
     # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
@@ -103,6 +103,7 @@ module Langfuse
                        metadata: nil, run_name: nil, experiment_id: nil)
       raise ArgumentError, "client is required for this operation" unless @client
 
+      ExperimentAttributes.validate_experiment_id!(experiment_id)
       @client.run_experiment(
         name: name,
         data: items,
