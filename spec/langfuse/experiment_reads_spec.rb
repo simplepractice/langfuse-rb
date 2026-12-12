@@ -41,6 +41,17 @@ RSpec.describe Langfuse::ExperimentReads do
   end
 
   %i[list_experiments list_experiment_items].each do |method|
+    it "accepts DateTime and time-like bounds for #{method} without changing their instants" do
+      from = DateTime.iso8601("2026-07-01T02:00:00.123456+02:00")
+      to = Struct.new(:iso8601).new("2026-07-02T00:00:00Z")
+      path = method == :list_experiments ? "experiments" : "experiment-items"
+      stub_request(:get, "#{base_url}/#{path}")
+        .with(query: { fromStartTime: start.iso8601(6), toStartTime: to.iso8601 })
+        .to_return(body: page.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.public_send(method, from_start_time: from, to_start_time: to)).to eq(page)
+    end
+
     it "requires a lower bound for #{method} even when filtering by dataset" do
       expect { client.public_send(method, dataset_id: "dataset") }.to raise_error(ArgumentError)
       [nil, false, " "].each do |invalid|
