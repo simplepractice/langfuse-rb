@@ -218,6 +218,29 @@ RSpec.describe Langfuse::ExperimentRunner do
         expect(result.experiment_url).to be_nil
       end
 
+      it "returns every fallback ID so a failed secondary group can resume independently" do
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        other = Langfuse::DatasetItemClient.new({ "id" => "item-3", "datasetId" => "ds-2" })
+        ids = []
+        result = described_class.new(
+          client: mock_client, name: "quality", items: [dataset_items.first, other, { input: "local" }],
+          task: lambda { |item|
+            ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"]
+            raise "retry" if item == other
+          }
+        ).execute
+
+        expect(ids.uniq.size).to eq(3)
+        expect(result.experiment_id).to eq(ids.first)
+        expect(result.item_results.map(&:experiment_id)).to eq(ids)
+        failed = result.failures.fetch(0)
+        resumed = described_class.new(
+          client: mock_client, name: "quality", items: [failed.item], experiment_id: failed.experiment_id,
+          task: ->(_) { OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"] }
+        ).execute
+        expect(resumed.successes.first.output).to eq(ids[1])
+      end
+
       it "assigns each dataset its own identity and uses the first for the result" do
         other = Langfuse::DatasetItemClient.new({ "id" => "item-3", "datasetId" => "ds-2" })
         ids = []

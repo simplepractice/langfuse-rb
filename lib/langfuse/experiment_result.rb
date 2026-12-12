@@ -18,7 +18,7 @@ module Langfuse
     # @return [String, nil] run description
     # @return [Array<ItemResult>] per-item results (all items, including failures)
     # @return [Array<Evaluation>] run-level evaluation results
-    # @return [String, nil] resolved experiment ID shared by the run
+    # @return [String, nil] primary experiment ID for run scores
     # @return [String, nil] experiment results URL
     # @return [String, nil] experiment ID for dataset-backed runs
     # @return [String, nil] URL to the dataset run in Langfuse UI
@@ -30,7 +30,7 @@ module Langfuse
     # @param run_evaluations [Array<Evaluation>] run-level evaluations
     # @param run_name [String, nil] auto-generated run name
     # @param description [String, nil] run description
-    # @param experiment_id [String, nil] resolved experiment ID shared by the run
+    # @param experiment_id [String, nil] primary experiment ID for run scores
     # @param experiment_url [String, nil] experiment results URL
     # @param dataset_run_id [String, nil] experiment ID for dataset-backed runs
     # @param dataset_run_url [String, nil] URL to the dataset run in Langfuse UI
