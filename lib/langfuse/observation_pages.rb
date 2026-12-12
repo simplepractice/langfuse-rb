@@ -11,9 +11,9 @@ module Langfuse
     # @param timeout [Numeric] Request timeout in seconds for each page
     # @param filters [Hash] Other filters accepted by {#list_observations}
     # @yieldparam page [Hash] Complete response including the next cursor
-    # @return [Enumerator, nil] Lazy page enumerator without a block, otherwise nil
+    # @return [Enumerator, nil] Enumerator without a block (use `.lazy` for lazy chaining), otherwise nil
     # @raise [ArgumentError] for invalid limits, timeout or missing query bounds
-    # @raise [ApiError] if a page cannot be fetched or repeats the requested cursor
+    # @raise [ApiError] if a page cannot be fetched, is malformed or repeats the requested cursor
     def each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
       validate_scan_options!(limit, max_items, timeout)
       unless block_given?
@@ -26,8 +26,9 @@ module Langfuse
         # Shrink the request instead of trimming a page, so its cursor resumes at the next unread row.
         page_size = remaining ? [limit, remaining].min : limit
         page = list_observations(**filters, cursor: cursor, limit: page_size, timeout: timeout)
-        remaining -= page.fetch("data").size if remaining
+        validate_observation_page!(page, page_size)
         cursor = next_observation_cursor(page, cursor)
+        remaining -= page["data"].size if remaining
         yield page
         break unless cursor
       end
@@ -35,9 +36,19 @@ module Langfuse
 
     private
 
+    def validate_observation_page!(page, limit)
+      unless page.is_a?(Hash) && page["data"].is_a?(Array) && page["data"].size <= limit
+        raise ApiError, "Invalid observation page data"
+      end
+
+      meta = page["meta"]
+      raise ApiError, "Invalid observation page metadata" unless meta.nil? || meta.is_a?(Hash)
+    end
+
     def next_observation_cursor(page, previous)
       cursor = page.dig("meta", "cursor")
-      return if cursor.to_s.empty?
+      raise ApiError, "Invalid observation page cursor" unless cursor.nil? || cursor.is_a?(String)
+      return if cursor.nil? || cursor.empty?
       raise ApiError, "Observation cursor did not advance" if cursor == previous
 
       cursor.dup

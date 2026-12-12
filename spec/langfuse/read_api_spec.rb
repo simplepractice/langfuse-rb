@@ -452,6 +452,24 @@ RSpec.describe Langfuse::ReadApi do
       expect(pages.map { |page| page["data"].size }).to eq([1, 0, 1])
     end
 
+    it "rejects malformed pages before yielding with or without a row budget" do
+      invalid = [{}, { data: nil }, { data: Array.new(51) }, { data: [], meta: [] }, { data: [], meta: { cursor: 42 } }]
+      invalid.each do |body|
+        stub_json_get("/api/public/v2/observations", query: { traceId: "trace", limit: "50" }, body: body)
+        [nil, 50].each do |budget|
+          pages = client.each_observation_page(trace_id: "trace", max_items: budget)
+          expect { pages.next }.to raise_error(Langfuse::ApiError, /observation page/i)
+        end
+      end
+    end
+
+    it "fetches only the first matching page when chained lazily" do
+      stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
+      scan = client.each_observation_page(trace_id: "trace", fields: "core")
+      expect(scan.lazy.select { |page| page["data"].any? }.first["data"]).to eq([{ "id" => 1 }])
+      expect(a_request(:get, %r{/observations})).to have_been_made.once
+    end
+
     it "rejects a repeated continuation cursor instead of retrying an empty page indefinitely" do
       stub_page(cursor: nil, limit: 2, ids: [1], next_cursor: "a")
       stub_page(cursor: "a", limit: 1, ids: [], next_cursor: "a")
@@ -494,6 +512,7 @@ RSpec.describe Langfuse::ReadApi do
       client.each_observation_page(trace_id: "trace", fields: "core", timeout: 2.5).first
       client.list_observations(trace_id: "trace", fields: "core", limit: 50)
       expect(timeouts).to eq([60, 2.5, original])
+      expect(connection.options.timeout).to eq(original)
     end
 
     it "rejects invalid request timeouts before fetching single pages or scans" do
@@ -527,8 +546,13 @@ RSpec.describe Langfuse::ReadApi do
       stub_json_get("/api/public/v2/observations",
                     query: { traceId: "trace", fields: "core", limit: "50", cursor: "a" }, body: {}, status: 401)
       pages = client.each_observation_page(trace_id: "trace", fields: "core")
-      expect(pages.next["data"].size).to eq(1)
+      first = pages.next
+      expect(first["data"].size).to eq(1)
       expect { pages.next }.to raise_error(Langfuse::UnauthorizedError)
+
+      stub_page(cursor: "a", limit: 50, ids: [2])
+      resumed = client.each_observation_page(trace_id: "trace", fields: "core", cursor: first.dig("meta", "cursor"))
+      expect(resumed.next["data"]).to eq([{ "id" => 2 }])
     end
   end
 
