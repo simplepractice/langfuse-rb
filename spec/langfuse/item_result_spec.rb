@@ -8,6 +8,7 @@ RSpec.describe Langfuse::ItemResult do
       result = described_class.new(item: item)
       expect(result.item).to eq(item)
       expect(result.output).to be_nil
+      expect(result.experiment_id).to be_nil
       expect(result.trace_id).to be_nil
       expect(result.observation_id).to be_nil
       expect(result.evaluations).to eq([])
@@ -19,12 +20,14 @@ RSpec.describe Langfuse::ItemResult do
       result = described_class.new(
         item: item,
         output: "answer",
+        experiment_id: "run-1",
         trace_id: "trace-123",
         observation_id: "obs-456",
         evaluations: [eval],
         error: nil
       )
       expect(result.output).to eq("answer")
+      expect(result.experiment_id).to eq("run-1")
       expect(result.trace_id).to eq("trace-123")
       expect(result.observation_id).to eq("obs-456")
       expect(result.evaluations).to eq([eval])

@@ -77,7 +77,7 @@ sampling. Use `sample_rate = 1.0` to record every item.
 | Object | Fields and methods |
 | --- | --- |
 | `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `experiment_url`, `dataset_run_id`, `dataset_run_url` |
-| `ItemResult` | `item`, `output`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
+| `ItemResult` | `item`, `output`, `experiment_id`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
 
 `result.successes` and `result.failures` group items by task error, not by evaluation
 score or confirmed persistence. `result.format(include_item_results: true)` adds
@@ -110,7 +110,7 @@ and `experiment_url`. These compatibility fields do not imply a legacy run exist
 Use the same `run_name:` on the same hosted dataset and project to reproduce
 the ID across workers. If the project lookup fails, the runner generates an ID
 and the results URL is unavailable. The next run retries the lookup. Pass the
-first run's ID explicitly to continue it. Local runs get a fresh ID and input-derived
+original group's ID explicitly to continue it. Local runs get a fresh ID and input-derived
 item IDs. Empty inputs have no item to supply a dataset ID and also get a fresh ID.
 Pass a nonblank `experiment_id:` to group either kind of run explicitly.
 Repeating a run records new observations and scores. It does not skip completed items.
@@ -124,6 +124,11 @@ dataset ID share a separate generated ID. The result includes every item.
 When mixing inputs, the result ID refers to the first hosted dataset and run
 evaluators receive only the items recorded under that ID. Use separate calls
 to score groups independently, or pass an explicit ID to score all items together.
+
+Every item result carries its own `experiment_id`, including failed items and
+groups with generated IDs. To retry a mixed run, group the failures with
+`result.failures.group_by(&:experiment_id)`. For each group, pass its ID,
+the original `run_name:` and only that group's items to `run_experiment`.
 
 Disabling only OpenTelemetry leaves run scoring enabled. The SDK still derives
 the hosted ID, but the experiment view needs exported items to display results.

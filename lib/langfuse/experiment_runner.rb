@@ -64,25 +64,22 @@ module Langfuse
     private
 
     def process_item(item, index)
-      output, trace_id, observation_id, task_error = run_task_in_trace(item)
+      experiment_id = @experiment_ids.fetch(item_dataset_id(item))
+      output, trace_id, observation_id, task_error = run_task_in_trace(item, experiment_id)
+      log_task_failure(task_error, index) if task_error
+      evaluations = task_error ? [] : execute_evaluators(item, output, trace_id, observation_id)
 
-      if task_error
-        log_task_failure(task_error, index)
-        return ItemResult.new(item: item, trace_id: trace_id, observation_id: observation_id, error: task_error)
-      end
-
-      evaluations = execute_evaluators(item, output, trace_id, observation_id)
-      ItemResult.new(item: item, output: output, trace_id: trace_id,
-                     observation_id: observation_id, evaluations: evaluations)
+      ItemResult.new(item: item, output: output, trace_id: trace_id, experiment_id: experiment_id,
+                     observation_id: observation_id, evaluations: evaluations, error: task_error)
     end
 
-    def run_task_in_trace(item)
+    def run_task_in_trace(item, experiment_id)
       TracedExecution.call(
         trace_name: "experiment-#{@name}",
         input: item.input,
         metadata: observation_metadata(item),
         task: ->(_span) { @task.call(item) },
-        prepare_context: ->(span, _trace_id) { prepare_experiment_context(item, span) }
+        prepare_context: ->(span, _trace_id) { prepare_experiment_context(item, span, experiment_id) }
       )
     end
 
@@ -119,7 +116,7 @@ module Langfuse
     def execute_run_evaluators(item_results)
       return [] if @run_evaluators.empty?
 
-      item_results = item_results.select { |result| experiment_id_for(result.item) == @experiment_id }
+      item_results = item_results.select { |result| result.experiment_id == @experiment_id }
       evals = @run_evaluators.flat_map do |evaluator|
         raw_result = evaluator.call(item_results: item_results)
         normalize_evaluator_result(raw_result, source: "Run evaluator")
@@ -155,7 +152,7 @@ module Langfuse
       dataset_ids = [nil] if dataset_ids.empty?
       @primary_dataset_id = dataset_ids.compact.first
       @experiment_ids = dataset_ids.to_h do |dataset_id|
-        [dataset_id, shared_id || default_experiment_id(project_id, dataset_id)]
+        [dataset_id, shared_id || default_experiment_id(project_id, dataset_id).freeze]
       end
       @experiment_id = @experiment_ids.fetch(@primary_dataset_id)
     end
@@ -166,11 +163,11 @@ module Langfuse
       ExperimentAttributes.dataset_experiment_id(project_id, dataset_id, @run_name)
     end
 
-    def prepare_experiment_context(item, span)
+    def prepare_experiment_context(item, span, experiment_id)
       root_experiment_attributes(item).each do |key, value|
         span.otel_span.set_attribute(key, value)
       end
-      propagated_experiment_attributes(item, span.id)
+      propagated_experiment_attributes(item, span.id, experiment_id)
     end
 
     def root_experiment_attributes(item)
@@ -182,13 +179,9 @@ module Langfuse
       )
     end
 
-    def experiment_id_for(item)
-      @experiment_ids.fetch(item_dataset_id(item))
-    end
-
-    def propagated_experiment_attributes(item, observation_id)
+    def propagated_experiment_attributes(item, observation_id, experiment_id)
       ExperimentAttributes.propagated(
-        experiment_id: experiment_id_for(item),
+        experiment_id: experiment_id,
         run_name: @run_name,
         dataset_id: item_dataset_id(item),
         item_id: item_id(item),
