@@ -3,6 +3,8 @@
 require "json"
 require "time"
 
+require_relative "observation_pages"
+
 module Langfuse
   # Read endpoints for the current Langfuse query surface.
   #
@@ -36,6 +38,8 @@ module Langfuse
     }.freeze
     private_constant :SCORE_QUERY_PARAMS
 
+    include ObservationPages
+
     # List observations with cursor-based pagination and field selection
     #
     # Delegates to +GET /api/public/v2/observations+ on Langfuse v4.
@@ -67,7 +71,7 @@ module Langfuse
     # @param timeout [Numeric, nil] Request timeout in seconds, defaults to the client timeout
     # @param expand_metadata [String, nil] Comma-separated metadata keys to return non-truncated
     # @return [Hash] Full response hash with "data" rows and "meta" cursor info
-    # @raise [ArgumentError] if the read is unbounded (no trace_id and missing start-time bounds)
+    # @raise [ArgumentError] if the read is unbounded or the timeout is invalid
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors (including deployments without Langfuse v4)
     #
@@ -88,6 +92,7 @@ module Langfuse
                           environment: nil, session_id: nil, version: nil,
                           expand_metadata: nil, timeout: nil)
       validate_bounded_observation_read!(trace_id, from_start_time, to_start_time)
+      validate_observation_timeout!(timeout) unless timeout.nil?
       params = build_observations_params(
         from_start_time: from_start_time, to_start_time: to_start_time,
         trace_id: trace_id, fields: fields, cursor: cursor, limit: limit,
@@ -96,13 +101,8 @@ module Langfuse
         is_root_observation: is_root_observation, session_id: session_id,
         version: version, expand_metadata: expand_metadata
       )
-      request(
-        :get,
-        "/api/public/v2/observations",
-        params: params,
-        timeout: timeout,
-        params_encoder: Faraday::FlatParamsEncoder
-      )
+      request(:get, "/api/public/v2/observations", params: params, timeout: timeout,
+                                                   params_encoder: Faraday::FlatParamsEncoder)
     end
     # rubocop:enable Metrics/ParameterLists
 

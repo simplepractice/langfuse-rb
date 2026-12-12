@@ -486,13 +486,22 @@ RSpec.describe Langfuse::ReadApi do
       expect(timeouts).to eq([60, 2.5, original])
     end
 
+    it "rejects invalid request timeouts before fetching single pages or scans" do
+      [0, -1, "60", false, Float::NAN, Float::INFINITY, Complex(1, 1)].each do |timeout|
+        expect { client.list_observations(trace_id: "trace", timeout: timeout) }
+          .to raise_error(ArgumentError, /timeout/)
+        expect { client.each_observation_page(trace_id: "trace", timeout: timeout).to_a }
+          .to raise_error(ArgumentError, /timeout/)
+      end
+    end
+
     it "stops without fetching when the budget is zero" do
       expect(client.each_observation_page(trace_id: "trace", max_items: 0).to_a).to be_empty
     end
 
     it "rejects unbounded scans and invalid options" do
       expect { client.each_observation_page.to_a }.to raise_error(ArgumentError, /from_start_time/)
-      [{ limit: 0 }, { limit: 1001 }, { max_items: -1 }, { max_items: 0.5 }, { timeout: 0 }].each do |options|
+      [{ limit: 0 }, { limit: 1001 }, { max_items: -1 }, { max_items: 0.5 }].each do |options|
         expect { client.each_observation_page(trace_id: "trace", **options).to_a }.to raise_error(ArgumentError)
       end
     end
