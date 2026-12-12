@@ -54,7 +54,7 @@ See [Caching](CACHING.md) for refresh, invalidation, and backend behavior.
 | `environment` | `nil` | Default environment for observations and scores. |
 | `release` | `nil` or detected CI commit | Release attached to observations. |
 | `sample_rate` | `1.0` | Deterministic trace-ID sampling in `0.0..1.0`; also applies to trace-linked scores. |
-| `otel_max_batch_size_bytes` | `67108864` (64 MiB) | Positive integer. The default OTLP exporter measures each masked protobuf request before gzip. It halves oversized batches in order under one timeout. If one span still exceeds the cap, the exporter skips it, logs only sizes and counts the drop in `langfuse.otlp_exporter.oversized_spans`. Custom exporters and scores use their own limits. |
+| `otel_max_batch_size_bytes` | `67108864` (64 MiB) | Positive integer. The default OTLP exporter measures each masked protobuf request before gzip. It repacks oversized batches in order under one timeout. If one span still exceeds the cap, the exporter skips it, logs only sizes and counts the drop in `langfuse.otlp_exporter.oversized_spans`. Custom exporters and scores use their own limits. |
 | `batch_size` | `50` | Positive Integer: score flush threshold and maximum OpenTelemetry export batch size. Score requests also enforce the [API limits](SCORING.md#batching-behavior). |
 | `flush_interval` | `10` | Positive number of seconds between score flushes and scheduled trace exports. |
 | `score_queue_capacity` | `100_000` | Positive Integer: maximum pending asynchronous scores, including in-flight batches. A full queue drops the new score. |
@@ -127,8 +127,9 @@ OpenTelemetry batch processor counters describe the entire input batch. They
 can include locally skipped spans on success or already sent spans on failure.
 For the default exporter, `langfuse.otlp_exporter.sent_spans` counts spans in
 successful HTTP requests and `langfuse.otlp_exporter.oversized_spans` counts
-individual size drops. Splitting re-encodes smaller batches, so one input batch
-can produce multiple `otel.otlp_exporter.encode_duration` measurements.
+individual size drops. After a batch exceeds the cap, the exporter encodes each span
+once more and packs the results into bounded requests. Each encoding records
+an `otel.otlp_exporter.encode_duration` measurement.
 
 Reporter methods may run on application or export threads and must be fast,
 thread-safe, and nonblocking. Reporter failures log a warning without stopping

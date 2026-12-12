@@ -55,6 +55,28 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
     expect(logger).not_to have_received(:warn).with(/private-name|sensitive/)
   end
 
+  it "encodes a large outlier at most twice and packs the surviving spans in order" do
+    limited = exporter(4000)
+    keep = Array.new(16) { |i| span("row-#{i}", "雪" * 20) }
+    large = span("outlier", "x" * 100_000)
+    batch = keep.dup.insert(7, large)
+    outlier_encodes = 0
+    allow(limited).to receive(:encode).and_wrap_original do |method, spans|
+      outlier_encodes += 1 if spans.include?(large)
+      method.call(spans)
+    end
+
+    expect(limited.export(batch)).to eq(OpenTelemetry::SDK::Trace::Export::SUCCESS)
+    expect(outlier_encodes).to be <= 2
+    expect(bodies.size).to be_between(1, keep.size - 1)
+    expect(bodies.map(&:bytesize)).to all(be <= 4000)
+    decoded = bodies.flat_map do |body|
+      request = Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.decode(body)
+      request.resource_spans.flat_map { |resource| resource.scope_spans.flat_map { |scope| scope.spans.map(&:name) } }
+    end
+    expect(decoded).to eq(keep.map(&:name))
+  end
+
   it "shares a single timeout budget across split requests" do
     limited = exporter(2000)
     allow(limited).to receive(:monotonic_time) { bodies.empty? ? 0 : 3 }
