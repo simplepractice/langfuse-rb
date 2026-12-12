@@ -29,6 +29,15 @@ module Langfuse
     # @return [Hash] Additional metadata as key-value pairs
     attr_reader :metadata
 
+    # @return [Hash, nil] JSON Schema for item inputs
+    attr_reader :input_schema
+
+    # @return [Hash, nil] JSON Schema for expected outputs
+    attr_reader :expected_output_schema
+
+    # @return [Time, nil] UTC timestamp of the selected item snapshot, or nil for latest
+    attr_reader :version
+
     # @return [Time, nil] Timestamp when the dataset was created
     attr_reader :created_at
 
@@ -38,9 +47,10 @@ module Langfuse
     # Initialize a new dataset client from API response data
     #
     # @param dataset_data [Hash] Raw dataset data from the API (string keys)
+    # @param version [Time, nil] Selected item snapshot
     # @param client [Client, nil] Langfuse client for API operations
     # @raise [ArgumentError] if dataset_data is not a Hash or missing required fields
-    def initialize(dataset_data, client: nil)
+    def initialize(dataset_data, client: nil, version: nil)
       validate_dataset_data!(dataset_data)
       @id = dataset_data["id"]
       @name = dataset_data["name"]
@@ -48,6 +58,10 @@ module Langfuse
       @metadata = dataset_data["metadata"] || {}
       @created_at = parse_timestamp(dataset_data["createdAt"])
       @updated_at = parse_timestamp(dataset_data["updatedAt"])
+      @input_schema = dataset_data["inputSchema"]
+      @expected_output_schema = dataset_data["expectedOutputSchema"]
+      @version = DatasetVersion.parse(version)
+      @items_mutex = Mutex.new
       @raw_items = dataset_data["items"] || []
       @client = client
     end
@@ -55,12 +69,10 @@ module Langfuse
     # Lazily-parsed dataset items
     #
     # @return [Array<DatasetItemClient>] Items belonging to this dataset
+    # @raise [ArgumentError] if a version is selected without an API client
+    # @raise [ApiError] if item retrieval fails
     def items
-      @items ||= if @raw_items.empty? && @client
-                   @client.list_dataset_items(dataset_name: @name)
-                 else
-                   @raw_items.map { |item_data| DatasetItemClient.new(item_data, client: @client) }
-                 end
+      @items_mutex.synchronize { @items ||= load_items }
     end
 
     # Generate URL for viewing this dataset in Langfuse UI
@@ -106,6 +118,19 @@ module Langfuse
     # rubocop:enable Metrics/ParameterLists
 
     private
+
+    # The metadata endpoint cannot pin embedded items. Only the item list accepts a version.
+    # @api private
+    def load_items
+      if @version
+        raise ArgumentError, "client is required for versioned items" unless @client
+
+        return @client.list_dataset_items(dataset_name: @name, version: @version)
+      end
+      return @client.list_dataset_items(dataset_name: @name) if @raw_items.empty? && @client
+
+      @raw_items.map { |item_data| DatasetItemClient.new(item_data, client: @client) }
+    end
 
     def validate_dataset_data!(data)
       raise ArgumentError, "dataset_data must be a Hash" unless data.is_a?(Hash)

@@ -537,20 +537,27 @@ module Langfuse
     # @param name [String] Dataset name (required)
     # @param description [String, nil] Optional description
     # @param metadata [Hash, nil] Optional metadata hash
+    # @param input_schema [Hash, nil] JSON Schema for item inputs
+    # @param expected_output_schema [Hash, nil] JSON Schema for expected outputs
     # @return [DatasetClient] The created dataset client
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
     # @example
     #   dataset = client.create_dataset(name: "my-dataset", description: "QA evaluation set")
-    def create_dataset(name:, description: nil, metadata: nil)
-      data = api_client.create_dataset(name: name, description: description, metadata: metadata)
+    def create_dataset(name:, description: nil, metadata: nil, input_schema: nil, expected_output_schema: nil)
+      data = api_client.create_dataset(
+        name: name, description: description, metadata: metadata,
+        input_schema: input_schema, expected_output_schema: expected_output_schema
+      )
       DatasetClient.new(data, client: self)
     end
 
     # Fetch a dataset by name
     #
     # @param name [String] Dataset name (supports folder paths like "evaluation/qa-dataset")
+    # @param version [Time, String, nil] Item snapshot as a Time or RFC 3339 timestamp with timezone
+    # @raise [ArgumentError] for an invalid version
     # @return [DatasetClient] The dataset client
     # @raise [NotFoundError] if the dataset is not found
     # @raise [UnauthorizedError] if authentication fails
@@ -558,9 +565,9 @@ module Langfuse
     #
     # @example
     #   dataset = client.get_dataset("my-dataset")
-    def get_dataset(name)
-      data = api_client.get_dataset(name)
-      DatasetClient.new(data, client: self)
+    def get_dataset(name, version: nil)
+      snapshot = DatasetVersion.parse(version)
+      DatasetClient.new(api_client.get_dataset(name), client: self, version: snapshot)
     end
 
     # Create a new dataset item
@@ -621,6 +628,8 @@ module Langfuse
     # @param limit [Integer, nil] Optional limit per page
     # @param source_trace_id [String, nil] Filter by source trace ID
     # @param source_observation_id [String, nil] Filter by source observation ID
+    # @param version [Time, String, nil] Item snapshot as a Time or RFC 3339 timestamp with timezone
+    # @raise [ArgumentError] for an invalid version
     # @return [Array<DatasetItemClient>] Array of dataset item clients
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
@@ -628,8 +637,9 @@ module Langfuse
     # @example
     #   items = client.list_dataset_items(dataset_name: "my-dataset", limit: 50)
     def list_dataset_items(dataset_name:, page: nil, limit: nil,
-                           source_trace_id: nil, source_observation_id: nil)
-      filters = { dataset_name: dataset_name, source_trace_id: source_trace_id,
+                           source_trace_id: nil, source_observation_id: nil, version: nil)
+      snapshot = DatasetVersion.parse(version)
+      filters = { dataset_name: dataset_name, version: snapshot, source_trace_id: source_trace_id,
                   source_observation_id: source_observation_id }
 
       items = if page
@@ -638,7 +648,7 @@ module Langfuse
                 fetch_all_dataset_items(limit: limit, **filters)
               end
 
-      items.map { |data| DatasetItemClient.new(data, client: self) }
+      items.map { |data| DatasetItemClient.new(data, client: self, dataset_version: snapshot) }
     end
 
     # Delete a dataset item by ID
@@ -696,6 +706,7 @@ module Langfuse
     #   :input/:expected_output or "input"/"expected_output"; also accepts DatasetItemClient
     #   objects, e.g. when called from {DatasetClient#run_experiment})
     # @param dataset_name [String, nil] Dataset name to fetch items from
+    # @param dataset_version [Time, String, nil] Item snapshot when using dataset_name
     # @param task [Proc] Callable receiving a single argument (the item).
     #   The item is a {DatasetItemClient} (when using dataset_name:) or
     #   {ExperimentItem} (when using data:). Tracing is handled automatically;
@@ -709,12 +720,12 @@ module Langfuse
     # @param run_name [String, nil] Explicit run name (defaults to "name - timestamp")
     # @return [ExperimentResult]
     # rubocop:disable Metrics/ParameterLists
-    def run_experiment(name:, task:, data: nil, dataset_name: nil, description: nil,
+    def run_experiment(name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
                        evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil)
       raise ArgumentError, "Provide either data: or dataset_name:, not both" if data && dataset_name
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
-      items = resolve_experiment_items(data, dataset_name)
+      items = resolve_experiment_items(data, dataset_name, dataset_version)
 
       ExperimentRunner.new(
         client: self,
@@ -823,10 +834,11 @@ module Langfuse
       records
     end
 
-    def resolve_experiment_items(data, dataset_name)
+    def resolve_experiment_items(data, dataset_name, dataset_version)
+      raise ArgumentError, "dataset_version requires dataset_name" if data && !dataset_version.nil?
       return data if data
 
-      list_dataset_items(dataset_name: dataset_name)
+      list_dataset_items(dataset_name: dataset_name, version: dataset_version)
     end
 
     def validate_fallback_usage!(fallback, type)

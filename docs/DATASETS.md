@@ -32,13 +32,42 @@ API-returned nested input, expected-output, and metadata hashes have string keys
 
 | Object | Readers |
 | --- | --- |
-| `DatasetClient` | `id`, `name`, `description`, `metadata`, `created_at`, `updated_at`, `url`, `items` |
-| `DatasetItemClient` | `id`, `dataset_id`, `input`, `expected_output`, `metadata`, `source_trace_id`, `source_observation_id`, `status`, `created_at`, `updated_at` |
+| `DatasetClient` | `id`, `name`, `description`, `metadata`, `created_at`, `updated_at`, `url`, `items`, `input_schema`, `expected_output_schema`, `version` |
+| `DatasetItemClient` | `id`, `dataset_id`, `version`, `dataset_version`, `input`, `expected_output`, `metadata`, `source_trace_id`, `source_observation_id`, `status`, `created_at`, `updated_at` |
 
 Timestamps are `Time` or `nil`. Items expose `active?` and `archived?`; `status`
 is `"ACTIVE"` or `"ARCHIVED"`. `dataset.items` memoizes wrapped items from the
 response, or fetches them through `list_dataset_items` if none were embedded.
 Refetch the dataset to obtain a new view of its items.
+
+## Schemas and Historical Items
+
+Pass JSON Schema objects at creation. Langfuse validates item writes against them.
+The SDK raises `Langfuse::ApiError` when the server rejects a schema or item.
+
+```ruby
+dataset = client.create_dataset(
+  name: "uppercase",
+  input_schema: { type: "string" },
+  expected_output_schema: { type: "string" }
+)
+item = client.create_dataset_item(dataset_name: dataset.name, input: "ruby", expected_output: "RUBY")
+snapshot = item.updated_at
+pinned = client.get_dataset(dataset.name, version: snapshot)
+items = client.list_dataset_items(dataset_name: dataset.name, version: snapshot, limit: 25)
+result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase })
+```
+
+Choose a `Time` or RFC 3339 string with a timezone. Every page uses the same UTC
+timestamp. `pinned.version` and `item.dataset_version` on items read from that
+snapshot identify the selection. An item's own `version` identifies its revision.
+The metadata endpoint returns current schemas and descriptions. Only the item
+list can read historical data, so pinned datasets ignore any embedded latest items.
+Omit `version:` for the latest items.
+
+Each experiment item root records the snapshot in `langfuse.experiment.item.version`.
+For a named experiment pass `dataset_name:` and `dataset_version:` together.
+When passing `data:`, use items from the pinned dataset or versioned list instead.
 
 ## List and Delete
 

@@ -264,8 +264,8 @@ Use observation reads for current trace traversal.
 ## Datasets
 
 ```ruby
-client.create_dataset(name:, description: nil, metadata: nil)
-client.get_dataset(name)
+client.create_dataset(name:, description: nil, metadata: nil, input_schema: nil, expected_output_schema: nil)
+client.get_dataset(name, version: nil)
 client.list_datasets(page: nil, limit: nil)
 
 client.create_dataset_item(
@@ -274,7 +274,7 @@ client.create_dataset_item(
 )
 client.get_dataset_item(id)
 client.list_dataset_items(
-  dataset_name:, page: nil, limit: nil, source_trace_id: nil, source_observation_id: nil
+  dataset_name:, page: nil, limit: nil, source_trace_id: nil, source_observation_id: nil, version: nil
 )
 client.delete_dataset_item(id)
 
@@ -286,6 +286,10 @@ client.get_dataset_run(dataset_name:, run_name:)
 client.list_dataset_runs(dataset_name:, page: nil, limit: nil)
 client.delete_dataset_run(dataset_name:, run_name:)
 ```
+
+Use a `Time` or RFC 3339 timestamp with timezone for `version:`. The snapshot applies
+to item pages. Dataset metadata and direct `get_dataset_item` reads remain current.
+For named experiments, pass `dataset_version:` to select the same snapshot.
 
 Create/get dataset methods return `DatasetClient`; create/get item methods return
 `DatasetItemClient`. Dataset lists return one page of metadata hashes. Item and run
@@ -305,7 +309,7 @@ and linking. See [Datasets](DATASETS.md) for object readers and error behavior.
 
 ```ruby
 client.run_experiment(
-  name:, task:, data: nil, dataset_name: nil, description: nil,
+  name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
   evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil
 )
 

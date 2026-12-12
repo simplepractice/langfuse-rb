@@ -1,0 +1,103 @@
+# frozen_string_literal: true
+
+RSpec.describe "Dataset versions and schemas" do
+  let(:client) { Langfuse.client }
+  let(:api) { "#{Langfuse.configuration.base_url}/api/public" }
+  let(:headers) { { "Content-Type" => "application/json" } }
+  let(:version) { "2026-05-03T09:30:00.123456Z" }
+  let(:dataset) do
+    {
+      id: "dataset", name: "example", items: [{ id: "latest" }],
+      inputSchema: { type: "string" }, expectedOutputSchema: { type: "boolean" }
+    }
+  end
+
+  def stub_items(page:, pages:, limit: 50, **filters)
+    body = {
+      data: [{ id: "row-#{page}", datasetId: "dataset", input: "original", version: "2026-04-01T00:00:00Z" }],
+      meta: { totalPages: pages }
+    }
+    query = { datasetName: "example", page: page.to_s, limit: limit.to_s, version: version, **filters }
+    stub_request(:get, "#{api}/dataset-items").with(query: query).to_return(body: body.to_json, headers: headers)
+  end
+
+  it "sends JSON Schemas and exposes both on create and fetch" do
+    stub_request(:post, "#{api}/v2/datasets")
+      .with(body: dataset.slice(:name, :inputSchema, :expectedOutputSchema))
+      .to_return(status: 201, body: dataset.to_json, headers: headers)
+    stub_request(:get, "#{api}/v2/datasets/example").to_return(body: dataset.to_json, headers: headers)
+
+    created = client.create_dataset(name: "example", input_schema: { type: "string" },
+                                    expected_output_schema: { type: "boolean" })
+    [created, client.get_dataset("example")].each do |response|
+      expect(response.input_schema).to eq("type" => "string")
+      expect(response.expected_output_schema).to eq("type" => "boolean")
+      expect(response.version).to be_nil
+      expect(response.items.first.id).to eq("latest")
+    end
+  end
+
+  it "surfaces schema rejection from the API" do
+    stub_request(:post, "#{api}/v2/datasets").to_return(
+      status: 400, body: { message: "Invalid input schema" }.to_json, headers: headers
+    )
+    expect { client.create_dataset(name: "example", input_schema: { type: "bad" }) }
+      .to raise_error(Langfuse::ApiError, /Invalid input schema/)
+  end
+
+  it "ignores latest embedded items and uses one frozen UTC snapshot for every page" do
+    stub_request(:get, "#{api}/v2/datasets/example").to_return(body: dataset.to_json, headers: headers)
+    requests = (1..2).map { |page| stub_items(page: page, pages: 2) }
+    timestamp = Time.iso8601("2026-05-03T11:30:00.123456+02:00")
+    pinned = client.get_dataset("example", version: timestamp)
+    expect(timestamp.utc_offset).to eq(7200)
+    expect(pinned.version).to be_frozen
+    expect(pinned.version.iso8601(6)).to eq(version)
+    expect(pinned.items.map(&:id)).to eq(%w[row-1 row-2])
+    expect(pinned.items.map(&:dataset_version)).to all(eq(pinned.version))
+    expect(pinned.items.first.version).to eq(Time.utc(2026, 4, 1))
+    expect(requests).to all(have_been_requested.once)
+  end
+
+  it "preserves source filters and page selection with a timestamp string" do
+    stub_items(page: 2, pages: 3, limit: 1, sourceTraceId: "trace", sourceObservationId: "observation")
+    items = client.list_dataset_items(dataset_name: "example", version: version, page: 2, limit: 1,
+                                      source_trace_id: "trace", source_observation_id: "observation")
+    expect(items.map(&:id)).to eq(["row-2"])
+  end
+
+  it "rejects malformed or timezone-free versions before issuing requests" do
+    ["", "invalid", "2026-02-30T09:30:00Z", "2026-05-03T09:30:00", 42, false].each do |invalid|
+      expect { client.get_dataset("example", version: invalid) }.to raise_error(ArgumentError, /version/)
+      expect { client.list_dataset_items(dataset_name: "example", version: invalid) }
+        .to raise_error(ArgumentError, /version/)
+    end
+  end
+
+  it "records the pinned timestamp on experiment roots and leaves children unversioned" do
+    stub_request(:get, "#{api}/v2/datasets/example").to_return(body: dataset.to_json, headers: headers)
+    stub_request(:get, "#{api}/projects").to_return(body: '{"data":[{"id":"project"}]}', headers: headers)
+    stub_items(page: 1, pages: 1)
+    key = "langfuse.experiment.item.version"
+    root_versions = []
+    child_versions = []
+    task = lambda do |item|
+      root_versions << OpenTelemetry::Trace.current_span.attributes[key]
+      Langfuse.observe("child") { |child| child_versions << child.otel_span.attributes[key] }
+      item.input
+    end
+    pinned = client.get_dataset("example", version: version)
+    pinned.run_experiment(name: "wrapper", task: task)
+    client.run_experiment(name: "named", dataset_name: "example", dataset_version: version, task: task)
+    client.run_experiment(name: "local", data: [{ input: "local" }], task: task)
+
+    expect(root_versions).to eq([version, version, nil])
+    expect(child_versions).to eq([nil, nil, nil])
+  end
+
+  it "rejects a dataset version on local data" do
+    expect do
+      client.run_experiment(name: "local", data: [], task: :input.to_proc, dataset_version: version)
+    end.to raise_error(ArgumentError, /dataset_version/)
+  end
+end
