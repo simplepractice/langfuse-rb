@@ -72,10 +72,11 @@ RSpec.describe "Dataset versions and schemas" do
     expect(items.map(&:id)).to eq(["row-2"])
   end
 
-  it "rejects malformed or timezone-free versions before issuing requests" do
+  it "rejects malformed, leap-second or timezone-free versions before issuing requests" do
     invalid_versions = [
       "", "invalid", "2026-02-30T09:30:00Z", "2026-05-03T09:30:00", 42, false,
-      "2026-05-03T09:30:00+25:00", "2026-05-03T09:30:00-04:61", "2026-05-03T24:00:00Z"
+      "2026-05-03T09:30:00+25:00", "2026-05-03T09:30:00-04:61", "2026-05-03T24:00:00Z",
+      "2026-05-03T09:30:60Z", "2016-12-31T23:59:60.123Z"
     ]
     invalid_versions.each do |invalid|
       expect { client.get_dataset("example", version: invalid) }.to raise_error(ArgumentError, /version/)

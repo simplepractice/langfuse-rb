@@ -58,8 +58,9 @@ items = client.list_dataset_items(dataset_name: dataset.name, version: snapshot,
 result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase })
 ```
 
-Choose a `Time` or RFC 3339 string with a timezone. Every page uses the same UTC
-timestamp. `pinned.version` and `item.dataset_version` on items read from that
+Choose a `Time` or RFC 3339 string with a timezone. The SDK rejects leap-second
+strings because Ruby would change the selected instant. Every page uses the same
+UTC timestamp. `pinned.version` and `item.dataset_version` on items read from that
 snapshot identify the selection. Use `item.version` to select the dataset as
 of that item's revision. A later edit can change `updated_at` on a historical
 item. Reuse `pinned.version` to reproduce the entire selected snapshot.

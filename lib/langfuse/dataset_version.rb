@@ -23,11 +23,12 @@ module Langfuse
     end
 
     # DateTime silently converts invalid offsets to UTC and rolls hour 24 into
-    # the next day. Reject both before choosing a different snapshot.
+    # the next day. It also maps second 60 to 59. Reject these inputs to avoid
+    # silently choosing a different snapshot.
     # @api private
     def self.parse_timestamp(value)
       parts = Date._rfc3339(value)
-      raise ArgumentError, INVALID_VERSION unless parts[:offset] && parts[:hour] < 24
+      raise ArgumentError, INVALID_VERSION unless parts[:offset] && parts[:hour] < 24 && parts[:sec] < 60
 
       DateTime.rfc3339(value).to_time
     rescue Date::Error
