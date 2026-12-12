@@ -56,9 +56,26 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
 
   it "shares a single timeout budget across split requests" do
     limited = exporter(2000)
-    allow(limited).to receive(:monotonic_time).and_return(0, 1, 3)
+    allow(limited).to receive(:monotonic_time) { bodies.empty? ? 0 : 3 }
     expect(limited.export([span("first"), span("second")], timeout: 2)).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
     expect(bodies.size).to eq(1)
+  end
+
+  it "stops splitting once encoding consumes the budget" do
+    limited = exporter(1)
+    now = 0
+    allow(limited).to receive(:monotonic_time) { now }
+    allow(limited).to receive(:encode).and_wrap_original do |method, batch|
+      now += 3
+      method.call(batch)
+    end
+
+    result = limited.export([span("first"), span("second")], timeout: 2)
+
+    expect(result).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
+    expect(limited).to have_received(:encode).once
+    expect(logger).not_to have_received(:warn)
+    expect(bodies).to be_empty
   end
 
   it "propagates transport failure without resending a successful prefix" do

@@ -33,17 +33,17 @@ module Langfuse
 
     def export_batches(pending, deadline)
       until pending.empty?
+        return FAILURE if monotonic_time >= deadline
+
         batch = pending.pop
         bytes = encode(batch)
-        return FAILURE unless bytes
+        remaining = deadline - monotonic_time
+        return FAILURE unless bytes && remaining.positive?
 
         if bytes.bytesize > @max_bytes
           split_or_drop(batch, bytes.bytesize, pending)
           next
         end
-
-        remaining = deadline - monotonic_time
-        return FAILURE unless remaining.positive?
 
         result = send_bytes(bytes, timeout: remaining)
         return result unless result == SUCCESS
