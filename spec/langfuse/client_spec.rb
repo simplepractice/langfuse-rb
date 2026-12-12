@@ -2536,6 +2536,25 @@ RSpec.describe Langfuse::Client do
       end
     end
 
+    it "recovers a stable hosted identity after failed and empty project lookups" do
+      headers = { "Content-Type" => "application/json" }
+      request = stub_request(:get, "#{base_url}/api/public/projects").to_return(
+        { status: 500, body: "{}", headers: headers },
+        { status: 200, body: '{"data":[]}', headers: headers },
+        { status: 200, body: '{"data":[{"id":"project-1"}]}', headers: headers }
+      )
+      item = Langfuse::DatasetItemClient.new({ "id" => "row", "datasetId" => "ds-1" })
+      options = { name: "test", run_name: "nightly", task: :input.to_proc, data: [item] }
+
+      expect(client.run_experiment(**options).experiment_url).to be_nil
+      expect(client.run_experiment(**options).experiment_url).to be_nil
+      recovered = client.run_experiment(**options)
+      expect(recovered.experiment_id).to eq("b35f68e203c1032e")
+      expect(recovered.experiment_url).to end_with("project/project-1/experiments/results?baseline=b35f68e203c1032e")
+      expect(client.run_experiment(**options).experiment_id).to eq(recovered.experiment_id)
+      expect(request).to have_been_requested.times(3)
+    end
+
     it "samples item scores with their traces and keeps experiment scores independent" do
       Langfuse.reset!
       Langfuse.configure do |config|
