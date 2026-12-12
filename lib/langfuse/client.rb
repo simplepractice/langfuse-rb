@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "concurrent/atomic/atomic_reference"
 require "forwardable"
 require_relative "project_urls"
 
@@ -24,6 +25,10 @@ module Langfuse
   class Client
     extend Forwardable
     include ProjectUrls
+
+    # Distinct completed lookups let waiters share even a nil result.
+    ProjectLookup = Data.define(:id)
+    private_constant :ProjectLookup
 
     # @return [Integer] Default page size when fetching all dataset items
     DATASET_ITEMS_PAGE_SIZE = 50
@@ -87,10 +92,8 @@ module Langfuse
       @api_client_mutex = Mutex.new
       @score_client_mutex = Mutex.new
       @project_id_mutex = Mutex.new
-      @project_id = nil
-      # One-shot lookup: avoids repeated blocking API calls in URL helpers
-      # (trace_url, dataset_url, dataset_run_url) when the project endpoint is down.
-      @project_id_fetched = false
+      # URL helpers can read the last completed lookup during an experiment retry.
+      @project_lookup = Concurrent::AtomicReference.new
       if telemetry_enabled?
         config.validate!
         @api_client = build_api_client
@@ -318,10 +321,16 @@ module Langfuse
     # @param retry_if_missing [Boolean] Retry a failed or empty lookup once for this call
     # @return [String, nil] The Langfuse project ID
     def project_id(retry_if_missing: false)
-      @project_id_mutex.synchronize do
-        return @project_id if @project_id || (@project_id_fetched && !retry_if_missing)
+      previous = @project_lookup.get
+      return previous.id if previous && (previous.id || !retry_if_missing)
 
-        fetch_project_id
+      @project_id_mutex.synchronize do
+        current = @project_lookup.get
+        return current.id unless current.equal?(previous)
+
+        id = fetch_project_id
+        @project_lookup.set(ProjectLookup.new(id))
+        id
       end
     end
 
@@ -735,17 +744,15 @@ module Langfuse
 
     attr_reader :score_client
 
-    # Fetch project ID from the API and cache it
+    # Fetch the project ID for a new lookup.
     #
     # @return [String, nil] the project ID, or nil on failure
     def fetch_project_id
       data = api_client.get_projects
       id = data.dig("data", 0, "id")
-      @project_id = id if id.is_a?(String) && !id.strip.empty?
+      id if id.is_a?(String) && !id.strip.empty?
     rescue StandardError
       nil
-    ensure
-      @project_id_fetched = true
     end
 
     def fetch_dataset_items_page(page:, limit:, **filters)

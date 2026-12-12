@@ -1390,6 +1390,35 @@ RSpec.describe Langfuse::Client do
     let(:client) { described_class.new(valid_config) }
     let(:base_url) { valid_config.base_url }
 
+    it "shares a failed retry among waiting callers and keeps the cached miss available to URL helpers" do
+      started = Queue.new
+      release = Queue.new
+      attempts = 0
+      allow(client.api_client).to receive(:get_projects) do
+        attempts += 1
+        if attempts == 2
+          started << true
+          release.pop
+        end
+        { "data" => [] }
+      end
+      expect(client.project_id).to be_nil
+
+      first = Thread.new { client.project_id(retry_if_missing: true) }
+      expect(started.pop(timeout: 5)).to be(true)
+      second = Thread.new { client.project_id(retry_if_missing: true) }
+      Timeout.timeout(5) { Thread.pass until second.status == "sleep" }
+      url = Thread.new { client.trace_url("trace") }
+      expect(url.join(2)).to eq(url)
+      expect(url.value).to be_nil
+      release << true
+      expect([first.value, second.value]).to eq([nil, nil])
+      expect(attempts).to eq(2)
+    ensure
+      release << true
+      [first, second, url].compact.each(&:join)
+    end
+
     context "when API returns project data" do
       before do
         stub_request(:get, "#{base_url}/api/public/projects")

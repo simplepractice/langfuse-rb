@@ -117,6 +117,9 @@ module Langfuse
     end
 
     def execute_run_evaluators(item_results)
+      return [] if @run_evaluators.empty?
+
+      item_results = item_results.select { |result| experiment_id_for(result.item) == @experiment_id }
       evals = @run_evaluators.flat_map do |evaluator|
         raw_result = evaluator.call(item_results: item_results)
         normalize_evaluator_result(raw_result, source: "Run evaluator")
@@ -184,9 +187,13 @@ module Langfuse
       )
     end
 
+    def experiment_id_for(item)
+      @experiment_ids.fetch(item_dataset_id(item))
+    end
+
     def propagated_experiment_attributes(item, observation_id)
       ExperimentAttributes.propagated(
-        experiment_id: @experiment_ids.fetch(item_dataset_id(item)),
+        experiment_id: experiment_id_for(item),
         run_name: @run_name,
         dataset_id: item_dataset_id(item),
         item_id: item_id(item),
