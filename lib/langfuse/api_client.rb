@@ -357,21 +357,25 @@ module Langfuse
     # @param observation_id [String, nil] Observation ID to link
     # @param metadata [Hash, nil] Optional metadata
     # @param run_description [String, nil] Optional run description
+    # @param dataset_version [Time, String, nil] Snapshot timestamp for this item
+    # @raise [ArgumentError] for an invalid dataset version
     # @return [Hash] The created dataset run item data
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
     # @example
     #   api_client.create_dataset_run_item(dataset_item_id: "item-123", run_name: "eval-v1", trace_id: "trace-abc")
-    def create_dataset_run_item(dataset_item_id:, run_name:, trace_id: nil,
+    # rubocop:disable Metrics/ParameterLists
+    def create_dataset_run_item(dataset_item_id:, run_name:, trace_id: nil, dataset_version: nil,
                                 observation_id: nil, metadata: nil, run_description: nil)
       payload = {
-        datasetItemId: dataset_item_id, runName: run_name,
+        datasetItemId: dataset_item_id, runName: run_name, datasetVersion: DatasetVersion.format(dataset_version),
         traceId: trace_id, observationId: observation_id,
         metadata: metadata, runDescription: run_description
       }.compact
       request(:post, "/api/public/dataset-run-items", body: payload)
     end
+    # rubocop:enable Metrics/ParameterLists
 
     # Fetch a dataset run by dataset and run name
     #

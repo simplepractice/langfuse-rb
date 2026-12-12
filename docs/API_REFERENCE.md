@@ -279,7 +279,7 @@ client.list_dataset_items(
 client.delete_dataset_item(id)
 
 client.create_dataset_run_item(
-  dataset_item_id:, run_name:, trace_id: nil, observation_id: nil,
+  dataset_item_id:, run_name:, trace_id: nil, dataset_version: nil, observation_id: nil,
   metadata: nil, run_description: nil
 )
 client.get_dataset_run(dataset_name:, run_name:)

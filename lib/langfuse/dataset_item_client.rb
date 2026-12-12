@@ -96,6 +96,7 @@ module Langfuse
       require_client!
       @client.create_dataset_run_item(
         dataset_item_id: @id,
+        dataset_version: @dataset_version,
         run_name: run_name,
         trace_id: trace_id,
         observation_id: observation_id,

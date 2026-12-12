@@ -95,6 +95,19 @@ RSpec.describe "Dataset versions and schemas" do
     expect(child_versions).to eq([nil, nil, nil])
   end
 
+  it "keeps the selected snapshot on explicit legacy links and traced item runs" do
+    stub_items(page: 1, pages: 1)
+    item = client.list_dataset_items(dataset_name: "example", version: version).first
+    link = stub_request(:post, "#{api}/dataset-run-items")
+           .with(body: hash_including("datasetVersion" => version, "datasetItemId" => "row-1"))
+           .to_return(status: 201, body: "{}", headers: headers)
+
+    item.link(trace_id: "trace", run_name: "manual")
+    item.run(run_name: "traced") { "done" }
+
+    expect(link).to have_been_requested.twice
+  end
+
   it "rejects a dataset version on local data" do
     expect do
       client.run_experiment(name: "local", data: [], task: :input.to_proc, dataset_version: version)

@@ -110,7 +110,9 @@ end
 `item.run` returns the block value. A task exception is re-raised after flushing
 and attempting the link; a link failure can also raise. These helpers create run
 links but do not add v4 experiment attribution. Use `run_experiment` when the run
-must appear as a complete experiment in Langfuse.
+must appear as a complete experiment in Langfuse. On deployments that still
+accept legacy run links, `link` and `run` pass the selected snapshot as
+`datasetVersion`. Unpinned links omit the field.
 
 ## Manage Runs
 
