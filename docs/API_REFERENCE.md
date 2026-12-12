@@ -214,8 +214,10 @@ client.list_observations(
   fields: nil, cursor: nil, limit: nil, filter: nil,
   name: nil, user_id: nil, type: nil, level: nil,
   parent_observation_id: nil, is_root_observation: nil,
-  environment: nil, session_id: nil, version: nil, expand_metadata: nil
+  environment: nil, session_id: nil, version: nil, expand_metadata: nil, timeout: nil
 )
+
+client.each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
 
 client.query_metrics(query:)
 
@@ -235,6 +237,11 @@ strings. `environment` is an array of strings. `type` uses uppercase names such 
 `io`, `metadata`, `model`, `usage`, `prompt`, `metrics`, and `trace_context`.
 `filter` is a JSON string of structured filters and takes precedence over individual
 filters at the backend. `expand_metadata` is a comma-separated list of metadata keys.
+
+Use `each_observation_page` with a block or as an Enumerator. Pass the same bounds
+and filters as `list_observations`. The iterator limits each request to the remaining
+`max_items` budget so the final cursor can resume the scan. The timeout applies
+only to the current observation request, in seconds.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.

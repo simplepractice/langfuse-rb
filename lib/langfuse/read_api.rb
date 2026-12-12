@@ -64,6 +64,7 @@ module Langfuse
     # @param environment [Array<String>, nil] Filter by one or more environments
     # @param session_id [String, nil] Filter by session ID
     # @param version [String, nil] Filter by observation version
+    # @param timeout [Numeric, nil] Request timeout in seconds, defaults to the client timeout
     # @param expand_metadata [String, nil] Comma-separated metadata keys to return non-truncated
     # @return [Hash] Full response hash with "data" rows and "meta" cursor info
     # @raise [ArgumentError] if the read is unbounded (no trace_id and missing start-time bounds)
@@ -85,7 +86,7 @@ module Langfuse
                           name: nil, user_id: nil, type: nil, level: nil,
                           parent_observation_id: nil, is_root_observation: nil,
                           environment: nil, session_id: nil, version: nil,
-                          expand_metadata: nil)
+                          expand_metadata: nil, timeout: nil)
       validate_bounded_observation_read!(trace_id, from_start_time, to_start_time)
       params = build_observations_params(
         from_start_time: from_start_time, to_start_time: to_start_time,
@@ -99,6 +100,7 @@ module Langfuse
         :get,
         "/api/public/v2/observations",
         params: params,
+        timeout: timeout,
         params_encoder: Faraday::FlatParamsEncoder
       )
     end

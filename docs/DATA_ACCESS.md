@@ -33,22 +33,22 @@ have a physical parent when upstream spans were filtered.
 
 ### Cursor Pagination
 
-Keep filters and bounds unchanged between pages:
+Use `each_observation_page` with the same filters as `list_observations`.
+It yields each response, including short and empty pages, until the cursor
+is absent or the row budget is exhausted. Without a block it returns an
+Enumerator. Each page has a 60-second timeout by default.
 
 ```ruby
 window_end = Time.now.utc
-window_start = window_end - 3600
+filters = { from_start_time: window_end - 3600, to_start_time: window_end, type: "GENERATION" }
 cursor = nil
-
-loop do
-  page = Langfuse.client.list_observations(
-    from_start_time: window_start, to_start_time: window_end,
-    type: "GENERATION", fields: "core,basic,usage", limit: 1000, cursor: cursor
-  )
+Langfuse.client.each_observation_page(**filters, limit: 100, max_items: 250, timeout: 90) do |page|
   page.fetch("data").each { |row| puts row.fetch("id") }
   cursor = page.dig("meta", "cursor")
-  break unless cursor
 end
+
+# Resume with the same filters and bounds after processing the entire last page.
+remaining = Langfuse.client.each_observation_page(**filters, cursor: cursor) if cursor
 ```
 
 ## Query Metrics

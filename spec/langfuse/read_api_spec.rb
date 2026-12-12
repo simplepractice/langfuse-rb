@@ -11,6 +11,15 @@ RSpec.describe Langfuse::ReadApi do
     )
   end
 
+  let(:client) do
+    config = Langfuse::Config.new do |c|
+      c.public_key = "pk_test_123"
+      c.secret_key = "sk_test_456"
+      c.base_url = base_url
+    end
+    Langfuse::Client.new(config)
+  end
+
   let(:from_time) { Time.utc(2026, 7, 1, 0, 0, 0) }
   let(:to_time) { Time.utc(2026, 7, 2, 0, 0, 0) }
 
@@ -424,16 +433,81 @@ RSpec.describe Langfuse::ReadApi do
     end
   end
 
-  describe "Client delegation" do
-    let(:config) do
-      Langfuse::Config.new do |c|
-        c.public_key = "pk_test_123"
-        c.secret_key = "sk_test_456"
-        c.base_url = base_url
+  describe "#each_observation_page" do
+    def stub_page(cursor:, limit:, ids:, next_cursor: nil)
+      stub_json_get(
+        "/api/public/v2/observations",
+        query: { traceId: "trace", fields: "core", limit: limit.to_s, cursor: cursor }.compact,
+        body: { data: ids.map { |id| { id: id } }, meta: { cursor: next_cursor }.compact }
+      )
+    end
+
+    it "yields short and empty pages until the cursor is absent" do
+      stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
+      stub_page(cursor: "a", limit: 50, ids: [], next_cursor: "b")
+      stub_page(cursor: "b", limit: 50, ids: [2])
+
+      pages = []
+      client.each_observation_page(trace_id: "trace", fields: "core") { |page| pages << page }
+      expect(pages.map { |page| page["data"].size }).to eq([1, 0, 1])
+    end
+
+    it "requests only the remaining rows and resumes from the unmodified cursor" do
+      stub_page(cursor: "start", limit: 2, ids: [1, 2], next_cursor: "a")
+      stub_page(cursor: "a", limit: 1, ids: [], next_cursor: "b")
+      stub_page(cursor: "b", limit: 1, ids: [3], next_cursor: "c")
+      scan = client.each_observation_page(trace_id: "trace", fields: "core", limit: 2, max_items: 3, cursor: "start")
+      expect(scan).to be_an(Enumerator)
+      expect(a_request(:get, %r{/observations})).not_to have_been_made
+      pages = scan.to_a
+      expect(pages.flat_map { |page| page["data"] }.map { |row| row["id"] }).to eq([1, 2, 3])
+      cursor = pages.last.dig("meta", "cursor")
+      expect(cursor).to eq("c")
+
+      stub_page(cursor: "c", limit: 50, ids: [4], next_cursor: "")
+      resumed = client.each_observation_page(trace_id: "trace", fields: "core", cursor: cursor)
+      expect(resumed.to_a.last["data"]).to eq([{ "id" => 4 }])
+    end
+
+    it "sets the timeout per request and leaves the shared connection unchanged" do
+      stub_page(cursor: nil, limit: 50, ids: [1])
+      connection = client.api_client.connection
+      original = connection.options.timeout
+      timeouts = []
+      allow(connection).to receive(:run_request).and_wrap_original do |method, *args, &block|
+        method.call(*args) do |request|
+          block.call(request)
+          timeouts << request.options.timeout
+        end
+      end
+      client.each_observation_page(trace_id: "trace", fields: "core").first
+      client.each_observation_page(trace_id: "trace", fields: "core", timeout: 2.5).first
+      client.list_observations(trace_id: "trace", fields: "core", limit: 50)
+      expect(timeouts).to eq([60, 2.5, original])
+    end
+
+    it "stops without fetching when the budget is zero" do
+      expect(client.each_observation_page(trace_id: "trace", max_items: 0).to_a).to be_empty
+    end
+
+    it "rejects unbounded scans and invalid options" do
+      expect { client.each_observation_page.to_a }.to raise_error(ArgumentError, /from_start_time/)
+      [{ limit: 0 }, { limit: 1001 }, { max_items: -1 }, { max_items: 0.5 }, { timeout: 0 }].each do |options|
+        expect { client.each_observation_page(trace_id: "trace", **options).to_a }.to raise_error(ArgumentError)
       end
     end
-    let(:client) { Langfuse::Client.new(config) }
 
+    it "propagates a later fetch error after yielding earlier pages" do
+      stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
+      stub_json_get("/api/public/v2/observations",
+                    query: { traceId: "trace", fields: "core", limit: "50", cursor: "a" }, body: {}, status: 401)
+      pages = client.each_observation_page(trace_id: "trace", fields: "core")
+      expect(pages.next["data"].size).to eq(1)
+      expect { pages.next }.to raise_error(Langfuse::UnauthorizedError)
+    end
+  end
+
+  describe "Client delegation" do
     before do
       stub_request(:get, %r{#{base_url}/api/public/(v2/observations|v2/metrics|v3/scores)})
         .to_return(

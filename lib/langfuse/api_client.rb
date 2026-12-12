@@ -716,10 +716,12 @@ module Langfuse
     # @param params [Hash, nil] Query string params (GET/DELETE)
     # @param body [Hash, nil] JSON body (POST/PATCH)
     # @param params_encoder [Object, nil] Faraday query encoder for this request
+    # @param timeout [Numeric, nil] Override for this request only, in seconds
     # @return [Hash] Parsed response body
-    def request(verb, path, params: nil, body: nil, params_encoder: nil)
+    def request(verb, path, params: nil, body: nil, params_encoder: nil, timeout: nil)
       with_faraday_error_handling do
         response = connection.public_send(verb, path, body || params) do |faraday_request|
+          faraday_request.options.timeout = timeout if timeout
           faraday_request.options.params_encoder = params_encoder if params_encoder
         end
         handle_response(response)
