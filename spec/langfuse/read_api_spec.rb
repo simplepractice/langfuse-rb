@@ -495,8 +495,14 @@ RSpec.describe Langfuse::ReadApi do
       end
     end
 
-    it "stops without fetching when the budget is zero" do
+    it "validates query bounds without fetching when the budget is zero" do
       expect(client.each_observation_page(trace_id: "trace", max_items: 0).to_a).to be_empty
+      expect(client.each_observation_page(from_start_time: from_time, to_start_time: to_time, max_items: 0).to_a)
+        .to be_empty
+      expect { client.each_observation_page(max_items: 0).to_a }.to raise_error(ArgumentError, /from_start_time/)
+      expect { client.each_observation_page(from_start_time: from_time, max_items: 0) { nil } }
+        .to raise_error(ArgumentError, /to_start_time/)
+      expect(a_request(:get, %r{/observations})).not_to have_been_made
     end
 
     it "rejects unbounded scans and invalid options" do

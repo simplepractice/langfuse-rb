@@ -20,6 +20,7 @@ module Langfuse
         return enum_for(__method__, limit: limit, cursor: cursor, max_items: max_items, timeout: timeout, **filters)
       end
 
+      validate_bounded_observation_read!(filters[:trace_id], filters[:from_start_time], filters[:to_start_time])
       remaining = max_items
       while remaining.nil? || remaining.positive?
         # Shrink the request instead of trimming a page, so its cursor resumes at the next unread row.
