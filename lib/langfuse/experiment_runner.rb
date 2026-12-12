@@ -34,9 +34,7 @@ module Langfuse
       @description = description
       @run_name = run_name || "#{name} - #{Time.now.utc.iso8601(6)}"
       @logger = Langfuse.configuration.logger
-      @dataset_ids = @items.filter_map { |item| item_dataset_id(item) }.uniq
-      @experiment_ids = resolve_experiment_ids(experiment_id)
-      @experiment_id = @experiment_ids.fetch(@dataset_ids.first)
+      assign_experiment_ids(experiment_id)
     end
     # rubocop:enable Metrics/ParameterLists
 
@@ -49,7 +47,7 @@ module Langfuse
       run_evals = execute_run_evaluators(item_results)
       flush_all if run_evals.any?
 
-      url = @client.experiment_url(@experiment_id) if Langfuse.configuration.trace_export_enabled?
+      url = @client.experiment_url(@experiment_id) if @client.config.telemetry_enabled?
       ExperimentResult.new(
         name: @name,
         item_results: item_results,
@@ -58,8 +56,8 @@ module Langfuse
         description: @description,
         experiment_id: @experiment_id,
         experiment_url: url,
-        dataset_run_id: @dataset_ids.empty? ? nil : @experiment_id,
-        dataset_run_url: @dataset_ids.empty? ? nil : url
+        dataset_run_id: @primary_dataset_id ? @experiment_id : nil,
+        dataset_run_url: @primary_dataset_id ? url : nil
       )
     end
 
@@ -148,25 +146,27 @@ module Langfuse
       raise ArgumentError, "experiment_id must be a non-empty string"
     end
 
-    # Mixed datasets get separate identities by default. As in the other SDKs,
-    # the result and run-level scores describe the first dataset.
+    # The nil key groups local items separately from hosted datasets. Even an
+    # empty run needs an identity for run evaluators. Scores can be enabled when
+    # OpenTelemetry is disabled, so use the scoring client's telemetry setting.
     # @api private
-    def resolve_experiment_ids(provided_id)
+    def assign_experiment_ids(provided_id)
       validate_experiment_id!(provided_id)
-      project_id = @client.project_id(retry_if_missing: true) if Langfuse.configuration.trace_export_enabled?
-      if provided_id || @dataset_ids.empty?
-        shared_id = provided_id ? provided_id.dup.freeze : ExperimentAttributes.generate_experiment_id
-        return { @dataset_ids.first => shared_id }
+      project_id = @client.project_id(retry_if_missing: true) if @client.config.telemetry_enabled?
+      shared_id = provided_id.dup.freeze if provided_id
+      dataset_ids = @items.map { |item| item_dataset_id(item) }.uniq
+      dataset_ids = [nil] if dataset_ids.empty?
+      @primary_dataset_id = dataset_ids.compact.first
+      @experiment_ids = dataset_ids.to_h do |dataset_id|
+        [dataset_id, shared_id || default_experiment_id(project_id, dataset_id)]
       end
+      @experiment_id = @experiment_ids.fetch(@primary_dataset_id)
+    end
 
-      @dataset_ids.to_h do |dataset_id|
-        id = if project_id
-               ExperimentAttributes.dataset_experiment_id(project_id, dataset_id, @run_name)
-             else
-               ExperimentAttributes.generate_experiment_id
-             end
-        [dataset_id, id]
-      end
+    def default_experiment_id(project_id, dataset_id)
+      return ExperimentAttributes.generate_experiment_id unless project_id && dataset_id
+
+      ExperimentAttributes.dataset_experiment_id(project_id, dataset_id, @run_name)
     end
 
     def prepare_experiment_context(item, span)
@@ -186,7 +186,7 @@ module Langfuse
 
     def propagated_experiment_attributes(item, observation_id)
       ExperimentAttributes.propagated(
-        experiment_id: @experiment_ids.fetch(item_dataset_id(item), @experiment_id),
+        experiment_id: @experiment_ids.fetch(item_dataset_id(item)),
         run_name: @run_name,
         dataset_id: item_dataset_id(item),
         item_id: item_id(item),

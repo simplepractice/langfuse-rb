@@ -114,8 +114,13 @@ first run's ID explicitly to continue it. Local runs get a fresh ID and input-de
 item IDs. Pass a nonblank `experiment_id:` to group either kind of run explicitly.
 Repeating a run records new observations and scores. It does not skip completed items.
 
-When data spans multiple datasets, each gets its own ID by default. The result
-and run scores refer to the first dataset. Use separate calls for separate scores.
+Each hosted dataset gets its own ID by default. Local items and rows without a
+dataset ID share a separate generated ID. When mixing inputs, the result and
+run scores refer to the first hosted dataset. Use separate calls to score each
+group independently. An explicit ID groups all inputs together.
+
+Disabling only OpenTelemetry leaves run scoring enabled. The SDK still derives
+the hosted ID, but the experiment view needs exported items to display results.
 
 ```ruby
 client = Langfuse.client
