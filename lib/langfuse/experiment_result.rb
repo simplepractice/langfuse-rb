@@ -19,10 +19,11 @@ module Langfuse
     # @return [Array<ItemResult>] per-item results (all items, including failures)
     # @return [Array<Evaluation>] run-level evaluation results
     # @return [String, nil] resolved experiment ID shared by the run
-    # @return [String, nil] dataset run ID from the server
+    # @return [String, nil] experiment results URL
+    # @return [String, nil] experiment ID for dataset-backed runs
     # @return [String, nil] URL to the dataset run in Langfuse UI
     attr_reader :name, :run_name, :description, :item_results, :run_evaluations,
-                :experiment_id, :dataset_run_id, :dataset_run_url
+                :experiment_id, :experiment_url, :dataset_run_id, :dataset_run_url
 
     # @param name [String] experiment/run name
     # @param item_results [Array<ItemResult>] per-item results
@@ -30,17 +31,19 @@ module Langfuse
     # @param run_name [String, nil] auto-generated run name
     # @param description [String, nil] run description
     # @param experiment_id [String, nil] resolved experiment ID shared by the run
-    # @param dataset_run_id [String, nil] dataset run ID from the server
+    # @param experiment_url [String, nil] experiment results URL
+    # @param dataset_run_id [String, nil] experiment ID for dataset-backed runs
     # @param dataset_run_url [String, nil] URL to the dataset run in Langfuse UI
     # rubocop:disable Metrics/ParameterLists
     def initialize(name:, item_results:, run_evaluations: [], run_name: nil, description: nil,
-                   experiment_id: nil, dataset_run_id: nil, dataset_run_url: nil)
+                   experiment_id: nil, experiment_url: nil, dataset_run_id: nil, dataset_run_url: nil)
       @name = name
       @item_results = item_results
       @run_evaluations = run_evaluations
       @run_name = run_name
       @description = description
       @experiment_id = experiment_id
+      @experiment_url = experiment_url
       @dataset_run_id = dataset_run_id
       @dataset_run_url = dataset_run_url
     end
@@ -110,7 +113,11 @@ module Langfuse
       lines << "\u{1F9EA} Experiment: #{@name}"
       lines << "\u{1F4CB} Run name: #{@run_name}" if @run_name
       lines << "\u{1F4DD} Description: #{@description}" if @description
-      lines << "\u{1F517} Dataset run: #{@dataset_run_url}" if @dataset_run_url
+      if @experiment_url
+        lines << "\u{1F517} Results: #{@experiment_url}"
+      elsif @dataset_run_url
+        lines << "\u{1F517} Dataset run: #{@dataset_run_url}"
+      end
       lines << "#{item_results.size} items"
     end
 

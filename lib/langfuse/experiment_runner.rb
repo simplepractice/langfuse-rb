@@ -2,7 +2,7 @@
 
 module Langfuse
   # Orchestrates an experiment run: executes a task against each item,
-  # runs evaluators, persists scores, and links dataset run items.
+  # runs evaluators, persists scores, and records experiment items through OpenTelemetry.
   #
   # This class is not intended to be instantiated directly. Use
   # {Client#run_experiment} or {DatasetClient#run_experiment} instead.
@@ -19,10 +19,11 @@ module Langfuse
     #   or Array<{Evaluation}>
     # @param metadata [Hash, nil] metadata attached to each trace
     # @param description [String, nil] run description for dataset run items
+    # @param experiment_id [String, nil] Shared experiment ID for resumed runs
     # @param run_name [String, nil] explicit run name (defaults to "name - timestamp")
     # rubocop:disable Metrics/ParameterLists
     def initialize(client:, name:, items:, task:, evaluators: [], run_evaluators: [],
-                   metadata: nil, description: nil, run_name: nil)
+                   metadata: nil, description: nil, run_name: nil, experiment_id: nil)
       @client = client
       @name = name
       @items = items.map { |item| normalize_item(item) }
@@ -31,12 +32,11 @@ module Langfuse
       @run_evaluators = run_evaluators
       @metadata = metadata || {}
       @description = description
-      @run_name = run_name || "#{name} - #{Time.now.utc.iso8601}"
+      @run_name = run_name || "#{name} - #{Time.now.utc.iso8601(6)}"
       @logger = Langfuse.configuration.logger
-      @fallback_experiment_id = ExperimentAttributes.generate_experiment_id
-      @resolved_experiment_id = nil
-      @dataset_run_id = nil
-      @dataset_id = nil
+      @dataset_ids = @items.filter_map { |item| item_dataset_id(item) }.uniq
+      @experiment_ids = resolve_experiment_ids(experiment_id)
+      @experiment_id = @experiment_ids.fetch(@dataset_ids.first)
     end
     # rubocop:enable Metrics/ParameterLists
 
@@ -49,15 +49,17 @@ module Langfuse
       run_evals = execute_run_evaluators(item_results)
       flush_all if run_evals.any?
 
+      url = @client.experiment_url(@experiment_id) if Langfuse.configuration.trace_export_enabled?
       ExperimentResult.new(
         name: @name,
         item_results: item_results,
         run_evaluations: run_evals,
         run_name: @run_name,
         description: @description,
-        experiment_id: resolved_experiment_id,
-        dataset_run_id: @dataset_run_id,
-        dataset_run_url: build_dataset_run_url
+        experiment_id: @experiment_id,
+        experiment_url: url,
+        dataset_run_id: @dataset_ids.empty? ? nil : @experiment_id,
+        dataset_run_url: @dataset_ids.empty? ? nil : url
       )
     end
 
@@ -82,7 +84,7 @@ module Langfuse
         input: item.input,
         metadata: observation_metadata(item),
         task: ->(_span) { @task.call(item) },
-        prepare_context: ->(span, trace_id) { prepare_experiment_context(item, span, trace_id) }
+        prepare_context: ->(span, _trace_id) { prepare_experiment_context(item, span) }
       )
     end
 
@@ -125,7 +127,7 @@ module Langfuse
         []
       end
 
-      evals.each { |eval| persist_run_score(eval) } if @dataset_run_id
+      evals.each { |evaluation| persist_run_score(evaluation) }
       evals
     end
 
@@ -133,43 +135,45 @@ module Langfuse
       @client.create_score(
         name: evaluation.name, value: evaluation.value,
         comment: evaluation.comment, data_type: evaluation.data_type,
-        dataset_run_id: @dataset_run_id,
+        dataset_run_id: @experiment_id,
         config_id: evaluation.config_id, metadata: evaluation.metadata
       )
     rescue StandardError => e
       @logger.warn("Run score persistence failed for '#{evaluation.name}': #{e.message}")
     end
 
-    # Invariant: all items in a single run belong to the same dataset.
-    def link_to_dataset_run(item, trace_id, observation_id)
-      response = @client.create_dataset_run_item(
-        dataset_item_id: item.id, run_name: @run_name,
-        trace_id: trace_id, observation_id: observation_id,
-        metadata: @metadata, run_description: @description
-      )
-      capture_dataset_run_identity(item, response)
-      response
-    rescue StandardError => e
-      @logger.warn("Dataset run item linking failed: #{e.message}")
-      nil
+    def validate_experiment_id!(id)
+      return if id.nil? || (id.is_a?(String) && !id.strip.empty?)
+
+      raise ArgumentError, "experiment_id must be a non-empty string"
     end
 
-    # Do not expose a server run ID that differs from the identity already attached to observations.
-    def capture_dataset_run_identity(item, response)
-      candidate_id = response&.dig("datasetRunId")
-      return unless candidate_id
-      return if @resolved_experiment_id && @resolved_experiment_id != candidate_id
+    # Mixed datasets get separate identities by default. As in the other SDKs,
+    # the result and run-level scores describe the first dataset.
+    # @api private
+    def resolve_experiment_ids(provided_id)
+      validate_experiment_id!(provided_id)
+      if provided_id || @dataset_ids.empty?
+        shared_id = provided_id ? provided_id.dup.freeze : ExperimentAttributes.generate_experiment_id
+        return { @dataset_ids.first => shared_id }
+      end
 
-      @dataset_run_id = candidate_id if @dataset_run_id.nil?
-      @dataset_id = item.dataset_id if @dataset_id.nil?
+      project_id = @client.project_id if Langfuse.configuration.trace_export_enabled?
+      @dataset_ids.to_h do |dataset_id|
+        id = if project_id
+               ExperimentAttributes.dataset_experiment_id(project_id, dataset_id, @run_name)
+             else
+               ExperimentAttributes.generate_experiment_id
+             end
+        [dataset_id, id]
+      end
     end
 
-    def prepare_experiment_context(item, span, trace_id)
-      response = link_to_dataset_run(item, trace_id, span.id) if item.is_a?(DatasetItemClient)
+    def prepare_experiment_context(item, span)
       root_experiment_attributes(item).each do |key, value|
         span.otel_span.set_attribute(key, value)
       end
-      propagated_experiment_attributes(item, span.id, response)
+      propagated_experiment_attributes(item, span.id)
     end
 
     def root_experiment_attributes(item)
@@ -180,9 +184,9 @@ module Langfuse
       )
     end
 
-    def propagated_experiment_attributes(item, observation_id, response)
+    def propagated_experiment_attributes(item, observation_id)
       ExperimentAttributes.propagated(
-        experiment_id: resolved_experiment_id(response),
+        experiment_id: @experiment_ids.fetch(item_dataset_id(item), @experiment_id),
         run_name: @run_name,
         dataset_id: item_dataset_id(item),
         item_id: item_id(item),
@@ -191,11 +195,6 @@ module Langfuse
         item_metadata: item_metadata(item),
         mask: Langfuse.configuration.mask
       )
-    end
-
-    # A run keeps its first resolved identity even if later dataset links have a different result.
-    def resolved_experiment_id(response = nil)
-      @resolved_experiment_id ||= response&.dig("datasetRunId") || @fallback_experiment_id
     end
 
     def observation_metadata(item)
@@ -290,12 +289,6 @@ module Langfuse
     # @api private
     def item_metadata(item)
       item.respond_to?(:metadata) ? item.metadata : nil
-    end
-
-    def build_dataset_run_url
-      return nil unless @dataset_run_id && @dataset_id
-
-      @client.dataset_run_url(dataset_id: @dataset_id, dataset_run_id: @dataset_run_id)
     end
 
     # @api private

@@ -14,6 +14,13 @@ module Langfuse
       SecureRandom.hex(8)
     end
 
+    # The order, encoding and prefix must match the cross-SDK experiment identity contract.
+    # @api private
+    def self.dataset_experiment_id(project_id, dataset_id, run_name)
+      seed = JSON.generate(["langfuse-experiment-v1", project_id, dataset_id, run_name])
+      Digest::SHA256.hexdigest(seed)[0, 16]
+    end
+
     def self.generate_item_id(input)
       serialized_input = OtelAttributes.serialize(input, preserve_strings: true) || input.to_s
       Digest::SHA256.hexdigest(serialized_input)[0, 16]

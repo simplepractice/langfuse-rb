@@ -306,12 +306,22 @@ and linking. See [Datasets](DATASETS.md) for object readers and error behavior.
 ```ruby
 client.run_experiment(
   name:, task:, data: nil, dataset_name: nil, description: nil,
-  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil
+  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil
 )
 
 dataset.run_experiment(
   name:, task:, description: nil, evaluators: [], run_evaluators: [],
-  metadata: nil, run_name: nil
+  metadata: nil, run_name: nil, experiment_id: nil
+)
+
+client.list_experiments(
+  from_start_time:, to_start_time: nil, id: nil, name: nil, dataset_id: nil,
+  fields: nil, limit: nil, score_limit: nil, cursor: nil, filter: nil
+)
+client.list_experiment_items(
+  from_start_time:, to_start_time: nil, experiment_id: nil, experiment_name: nil,
+  experiment_item_id: nil, dataset_id: nil, fields: nil, limit: nil,
+  score_limit: nil, cursor: nil, filter: nil
 )
 
 Langfuse::Evaluation.new(
@@ -332,6 +342,7 @@ client.project_id
 client.trace_url(trace_id)
 client.dataset_url(dataset_id)
 client.dataset_run_url(dataset_id:, dataset_run_id:)
+client.experiment_url(experiment_id)
 ```
 
 These return strings or nil if project lookup fails. The client attempts project

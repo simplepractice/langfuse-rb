@@ -2536,6 +2536,34 @@ RSpec.describe Langfuse::Client do
       end
     end
 
+    it "samples item scores with their traces and keeps experiment scores independent" do
+      Langfuse.reset!
+      Langfuse.configure do |config|
+        config.public_key = "pk_test"
+        config.secret_key = "sk_test"
+        config.sample_rate = 0.0
+      end
+      url = Langfuse.configuration.base_url
+      stub_request(:get, "#{url}/api/public/projects")
+        .to_return(body: '{"data":[{"id":"project"}]}', headers: { "Content-Type" => "application/json" })
+      scores = []
+      stub_request(:post, "#{url}/api/public/scores").to_return do |request|
+        scores.concat(JSON.parse(request.body))
+        { status: 202, body: '{"message":"Accepted"}', headers: { "Content-Type" => "application/json" } }
+      end
+
+      result = Langfuse.client.run_experiment(
+        name: "test", data: [{ input: "x" }], experiment_id: "shared & resumed", task: :input.to_proc,
+        evaluators: [->(**) { { name: "item", value: 1 } }],
+        run_evaluators: [->(**) { { name: "run", value: 1 } }]
+      )
+
+      expect(result.experiment_url).to end_with("baseline=shared%20%26%20resumed")
+      expect(scores.map { |score| score.slice("name", "datasetRunId") })
+        .to eq([{ "name" => "run", "datasetRunId" => "shared & resumed" }])
+      expect(scores.first).not_to have_key("traceId")
+    end
+
     context "when dataset has no embedded items" do
       let(:dataset_response) do
         {
@@ -2561,8 +2589,8 @@ RSpec.describe Langfuse::Client do
             status: 200, body: items_response.to_json,
             headers: { "Content-Type" => "application/json" }
           )
-        stub_request(:post, "#{base_url}/api/public/dataset-run-items")
-          .to_return(status: 200, body: "{}",
+        stub_request(:get, "#{base_url}/api/public/projects")
+          .to_return(status: 200, body: '{"data":[{"id":"project"}]}',
                      headers: { "Content-Type" => "application/json" })
         stub_request(:post, "#{base_url}/api/public/scores")
           .to_return(status: 202, body: '{"message":"Accepted"}',
@@ -2578,6 +2606,10 @@ RSpec.describe Langfuse::Client do
         result = client.run_experiment(name: "test", dataset_name: "evaluation-qa", task: task)
 
         expect(result.item_results.size).to eq(2)
+        expect(result.experiment_url).to eq(
+          "#{base_url}/project/project/experiments/results?baseline=#{result.experiment_id}"
+        )
+        expect(WebMock).not_to have_requested(:post, "#{base_url}/api/public/dataset-run-items")
         expect(called_with.size).to eq(2)
         expect(called_with).to all(be_a(Langfuse::DatasetItemClient))
         expect(called_with.map(&:id)).to eq(%w[item-1 item-2])

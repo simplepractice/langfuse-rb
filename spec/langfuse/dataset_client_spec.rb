@@ -249,11 +249,11 @@ RSpec.describe Langfuse::DatasetClient do
       client = described_class.new(dataset_with_items, client: mock_client)
       task = ->(_item) { "output" }
 
-      result = client.run_experiment(name: "test-exp", task: task)
+      result = client.run_experiment(name: "test-exp", task: task, experiment_id: "shared")
       expect(result).to eq(mock_result)
       expect(mock_client).to have_received(:run_experiment).with(
         hash_including(
-          name: "test-exp",
+          name: "test-exp", experiment_id: "shared",
           task: task
         )
       )

@@ -52,6 +52,8 @@ module Langfuse
     # @!method list_observations(**options)
     # @!method query_metrics(query:)
     # @!method list_scores(**options)
+    # @!method list_experiments(**options)
+    # @!method list_experiment_items(**options)
     # @!method list_datasets(page: nil, limit: nil)
     # @!method get_dataset_run(dataset_name:, run_name:)
     # @!method create_dataset_run_item(**)
@@ -68,6 +70,8 @@ module Langfuse
                    :list_observations,
                    :query_metrics,
                    :list_scores,
+                   :list_experiments,
+                   :list_experiment_items,
                    :list_datasets,
                    :get_dataset_run,
                    :create_dataset_run_item
@@ -325,6 +329,15 @@ module Langfuse
     #   puts "View trace at: #{url}"
     def trace_url(trace_id)
       project_url("traces/#{trace_id}")
+    end
+
+    # Generate a link to experiment results in the Langfuse UI.
+    #
+    # @param experiment_id [String] Resolved experiment ID
+    # @return [String, nil] Results URL, or nil if the project ID is unavailable
+    # @raise [TypeError] if the ID is not a string
+    def experiment_url(experiment_id)
+      project_url("experiments/results?baseline=#{URI.encode_uri_component(experiment_id)}")
     end
 
     # Generate URL for viewing a dataset in Langfuse UI
@@ -691,11 +704,13 @@ module Langfuse
     # @param evaluators [Array<Proc>] Item-level evaluators
     # @param run_evaluators [Array<Proc>] Run-level evaluators
     # @param metadata [Hash, nil] Optional metadata
+    # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
+    # @raise [ArgumentError] for invalid experiment IDs or data arguments
     # @param run_name [String, nil] Explicit run name (defaults to "name - timestamp")
     # @return [ExperimentResult]
     # rubocop:disable Metrics/ParameterLists
     def run_experiment(name:, task:, data: nil, dataset_name: nil, description: nil,
-                       evaluators: [], run_evaluators: [], metadata: nil, run_name: nil)
+                       evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil)
       raise ArgumentError, "Provide either data: or dataset_name:, not both" if data && dataset_name
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
@@ -710,7 +725,8 @@ module Langfuse
         run_evaluators: run_evaluators,
         metadata: metadata,
         description: description,
-        run_name: run_name
+        run_name: run_name,
+        experiment_id: experiment_id
       ).execute
     end
     # rubocop:enable Metrics/ParameterLists

@@ -37,7 +37,7 @@ result = Langfuse.client.run_experiment(
 The runner does not filter archived items; pass `data: dataset.items.select(&:active?)`
 when only active items should run.
 
-Optional arguments are `description:`, `metadata:`, `run_name:`, `evaluators:`, and
+Optional arguments are `description:`, `metadata:`, `run_name:`, `experiment_id:`, `evaluators:`, and
 `run_evaluators:`. The default run name is `"name - timestamp"`.
 
 ## Evaluators
@@ -67,15 +67,16 @@ completion_rate = lambda do |item_results:|
 end
 ```
 
-Pass this callable in `run_evaluators: [completion_rate]`. Run-level scores are
-persisted only when a dataset run ID is available. Local-data run evaluations are
-returned but are not persisted as dataset-run scores.
+Pass this callable in `run_evaluators: [completion_rate]`. The runner sends scores for both
+local and hosted data using the resolved experiment ID. [Sampling](SCORING.md#sampling)
+applies to trace-linked item scores. Run scores have no trace ID and bypass trace
+sampling. Use `sample_rate = 1.0` to record every item.
 
 ## Results and Failures
 
 | Object | Fields and methods |
 | --- | --- |
-| `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `dataset_run_id`, `dataset_run_url` |
+| `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `experiment_url`, `dataset_run_id`, `dataset_run_url` |
 | `ItemResult` | `item`, `output`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
 
 `result.successes` and `result.failures` group items by task error, not by evaluation
@@ -83,7 +84,7 @@ score or confirmed persistence. `result.format(include_item_results: true)` adds
 per-item detail to the summary.
 
 A task exception is recorded on its `ItemResult`; later items continue. Exceptions
-raised by evaluator calls, score delivery failures, and dataset-link failures are
+raised by evaluator calls and score delivery failures are
 logged. They do not by themselves mark a task result as failed. Invalid evaluation
 hashes returned by item evaluators can raise during normalization. Validate evaluator
 return values and inspect API readback when persistence is required.
@@ -99,7 +100,39 @@ Experiment and item metadata use the configured [metadata encoding](METADATA.md)
 The default preserves legacy attributes; `:json` uses the same object format as
 observation and trace metadata, with the same creation and export masking hooks.
 
-A dataset-backed run uses the first resolved server run ID. If its first link fails,
-it keeps a generated fallback experiment ID; `dataset_run_id` and `dataset_run_url`
-remain `nil`. Local-data runs use one generated experiment ID and input-derived item
-IDs. Use [Data Access](DATA_ACCESS.md) to verify stored observations and scores.
+The runner uses OpenTelemetry for both local and hosted items. It leaves the
+legacy dataset run endpoints to explicit calls such as `item.link` and `item.run`.
+For hosted data, `dataset_run_id` and `dataset_run_url` mirror `experiment_id`
+and `experiment_url`. These compatibility fields do not imply a legacy run exists.
+
+## Resume and Read Results
+
+Use the same `run_name:` on the same hosted dataset and project to reproduce
+the ID across workers. If the project lookup fails, the runner generates an ID
+and the results URL is unavailable. Local runs get a fresh ID and input-derived
+item IDs. Pass a nonblank `experiment_id:` to group either kind of run explicitly.
+Repeating a run records new observations and scores. It does not skip completed items.
+
+When data spans multiple datasets, each gets its own ID by default. The result
+and run scores refer to the first dataset. Use separate calls for separate scores.
+
+```ruby
+client = Langfuse.client
+started = Time.now.utc
+result = client.run_experiment(
+  name: "uppercase", experiment_id: "uppercase-v2", run_name: "uppercase-v2",
+  data: [{ input: "ruby" }], task: ->(item) { item.input.upcase }
+)
+puts result.experiment_url
+# Allow for ingestion before reading results.
+runs = client.list_experiments(from_start_time: started, id: result.experiment_id, fields: "core,scores")
+items = client.list_experiment_items(
+  from_start_time: started, experiment_id: result.experiment_id, fields: "core,io,scores"
+)
+scores = client.list_scores(experiment_id: result.experiment_id, fields: "subject")
+```
+
+Both experiment endpoints require an inclusive `from_start_time:` and accept an
+exclusive `to_start_time:`. Pass `page.dig("meta", "cursor")` as `cursor:` with
+unchanged filters to continue. Item scores and run scores appear on their
+respective endpoints. Use `list_scores` for independent, paginated score readback.
