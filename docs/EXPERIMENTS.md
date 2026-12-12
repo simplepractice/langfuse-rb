@@ -111,11 +111,17 @@ Use the same `run_name:` on the same hosted dataset and project to reproduce
 the ID across workers. If the project lookup fails, the runner generates an ID
 and the results URL is unavailable. The next run retries the lookup. Pass the
 first run's ID explicitly to continue it. Local runs get a fresh ID and input-derived
-item IDs. Pass a nonblank `experiment_id:` to group either kind of run explicitly.
+item IDs. Empty inputs have no item to supply a dataset ID and also get a fresh ID.
+Pass a nonblank `experiment_id:` to group either kind of run explicitly.
 Repeating a run records new observations and scores. It does not skip completed items.
 
-When data spans multiple datasets, each gets its own ID by default. The result
-and run scores refer to the first dataset. Use separate calls for separate scores.
+Each hosted dataset gets its own ID by default. Local items and rows without a
+dataset ID share a separate generated ID. When mixing inputs, the result and
+run scores refer to the first hosted dataset. Use separate calls to score each
+group independently. An explicit ID groups all inputs together.
+
+Disabling only OpenTelemetry leaves run scoring enabled. The SDK still derives
+the hosted ID, but the experiment view needs exported items to display results.
 
 ```ruby
 client = Langfuse.client
@@ -134,6 +140,7 @@ scores = client.list_scores(experiment_id: result.experiment_id, fields: "subjec
 ```
 
 Both experiment endpoints require an inclusive `from_start_time:` and accept an
-exclusive `to_start_time:`. Pass `page.dig("meta", "cursor")` as `cursor:` with
+exclusive `to_start_time:`. Supply ISO 8601 strings or objects that respond to
+`iso8601`, including `Time` and `DateTime`. Pass `page.dig("meta", "cursor")` as `cursor:` with
 unchanged filters to continue. Item scores and run scores appear on their
 respective endpoints. Use `list_scores` for independent, paginated score readback.

@@ -5,8 +5,8 @@ module Langfuse
   module ExperimentReads
     # Fetch one page of experiments, ordered by latest activity.
     #
-    # @param from_start_time [Time, String] Inclusive lower bound (ISO 8601)
-    # @param to_start_time [Time, String, nil] Exclusive upper bound
+    # @param from_start_time [#iso8601, String] Inclusive lower bound (ISO 8601)
+    # @param to_start_time [#iso8601, String, nil] Exclusive upper bound
     # @param id [String, nil] Comma-separated experiment IDs
     # @param name [String, nil] Comma-separated experiment names
     # @param dataset_id [String, nil] Comma-separated dataset IDs
@@ -33,8 +33,8 @@ module Langfuse
 
     # Fetch one page of experiment items, newest first.
     #
-    # @param from_start_time [Time, String] Inclusive lower bound (ISO 8601)
-    # @param to_start_time [Time, String, nil] Exclusive upper bound
+    # @param from_start_time [#iso8601, String] Inclusive lower bound (ISO 8601)
+    # @param to_start_time [#iso8601, String, nil] Exclusive upper bound
     # @param experiment_id [String, nil] Comma-separated experiment IDs
     # @param experiment_name [String, nil] Comma-separated experiment names
     # @param experiment_item_id [String, nil] Comma-separated experiment item IDs
@@ -64,10 +64,12 @@ module Langfuse
     private
 
     def experiment_time(value)
-      return value.getutc.iso8601(6) if value.is_a?(Time)
-      return value if value.is_a?(String) && !value.strip.empty?
+      return value.to_time.getutc.iso8601(6) if value.is_a?(Time) || value.is_a?(DateTime)
 
-      raise ArgumentError, "Experiment bounds must be a Time or ISO 8601 string"
+      formatted = format_query_time(value)
+      return formatted if non_empty_string?(formatted)
+
+      raise ArgumentError, "Experiment bounds must be time-like values or ISO 8601 strings"
     end
   end
 end

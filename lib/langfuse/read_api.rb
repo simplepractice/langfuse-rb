@@ -2,11 +2,12 @@
 
 require "json"
 require "time"
+require_relative "experiment_reads"
 
 module Langfuse
   # Read endpoints for the current Langfuse query surface.
   #
-  # Implements v2 observation and metrics reads plus the v3 scores read.
+  # Implements v2 observation and metrics reads plus score and experiment reads.
   # Mixed into {ApiClient}, whose private +request+ helper provides HTTP
   # transport and error handling.
   #
@@ -14,6 +15,8 @@ module Langfuse
   #   is no fallback to legacy endpoints because their response and pagination
   #   semantics differ.
   module ReadApi
+    include ExperimentReads
+
     # Ruby keyword argument -> camelCase query parameter mappings. Start-time
     # bounds are handled separately because they need ISO 8601 formatting.
     OBSERVATION_QUERY_PARAMS = {

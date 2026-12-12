@@ -8,7 +8,7 @@ RSpec.describe Langfuse::ExperimentRunner do
     allow(mock_client).to receive(:create_dataset_run_item)
     allow(mock_client).to receive(:create_score)
     allow(mock_client).to receive(:flush_scores)
-    allow(mock_client).to receive(:project_id).and_return("project-1")
+    allow(mock_client).to receive_messages(config: Langfuse.configuration, project_id: "project-1")
     allow(mock_client).to receive(:experiment_url) { |id| "https://example.test/experiments/results?baseline=#{id}" }
     allow(Langfuse).to receive(:force_flush)
     allow(Langfuse.configuration).to receive(:logger).and_return(logger)
@@ -227,6 +227,41 @@ RSpec.describe Langfuse::ExperimentRunner do
         ).execute
         expect(ids.uniq.size).to eq(2)
         expect(result.experiment_id).to eq(ids.first)
+      end
+
+      it "keeps local and unidentified rows separate from hosted items unless an ID is supplied" do
+        mixed = [{ input: "local" }, dataset_items.first, Langfuse::DatasetItemClient.new({ "id" => "unknown" })]
+        ids = []
+        options = {
+          client: mock_client, name: "quality", items: mixed, run_name: "nightly",
+          task: ->(_) { ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"] }
+        }
+        result = described_class.new(**options).execute
+        expect(result.experiment_id).to eq("b35f68e203c1032e")
+        expect(ids[1]).to eq(result.experiment_id)
+        expect(ids.first).to eq(ids.last)
+        expect(ids.first).not_to eq(result.experiment_id)
+
+        ids.clear
+        described_class.new(**options, experiment_id: "shared").execute
+        expect(ids).to eq(%w[shared shared shared])
+      end
+
+      it "keeps stable hosted score subjects when only OpenTelemetry is disabled" do
+        ENV["OTEL_SDK_DISABLED"] = "true"
+        config = Langfuse::Config.new
+        allow(mock_client).to receive(:config).and_return(config)
+        allow(Langfuse).to receive(:configuration).and_return(config)
+        options = {
+          client: mock_client, name: "quality", items: dataset_items, task: :input.to_proc, run_name: "nightly",
+          run_evaluators: [->(**) { { name: "completed", value: 2 } }]
+        }
+        results = Array.new(2) { described_class.new(**options).execute }
+        expect(results.map(&:experiment_id)).to eq(%w[b35f68e203c1032e b35f68e203c1032e])
+        expect(mock_client).to have_received(:create_score)
+          .with(hash_including(dataset_run_id: "b35f68e203c1032e")).twice
+      ensure
+        ENV.delete("OTEL_SDK_DISABLED")
       end
 
       it "keeps a supplied ID on every root, including failed items, and the run score" do
