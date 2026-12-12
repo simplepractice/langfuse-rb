@@ -328,6 +328,12 @@ RSpec.describe Langfuse::OtelSetup do
       expect(metrics_reporter).to have_received(:add_to_counter).with(
         "langfuse.otlp_exporter.oversized_spans", increment: 1, labels: {}
       ).once
+      expect(metrics_reporter).to have_received(:add_to_counter).with(
+        "langfuse.otlp_exporter.sent_spans", increment: 1, labels: {}
+      ).once
+      expect(metrics_reporter).to have_received(:add_to_counter).with(
+        "otel.bsp.exported_spans", increment: 2, labels: {}
+      ).once
     end
 
     it "reports otlp_exporter.failure and message.compressed_size through the real exporter" do

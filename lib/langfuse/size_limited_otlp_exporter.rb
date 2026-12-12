@@ -24,8 +24,6 @@ module Langfuse
     # @return [Integer] OTLP result code. A local size drop is a filter, not a transport failure.
     # @raise [StandardError] if the underlying exporter raises
     def export(span_data, timeout: nil)
-      return FAILURE if @shutdown
-
       export_batches([span_data], monotonic_time + (timeout || @timeout))
     end
 
@@ -33,11 +31,11 @@ module Langfuse
 
     def export_batches(pending, deadline)
       until pending.empty?
-        return FAILURE if monotonic_time >= deadline
+        return FAILURE unless remaining_time(deadline).positive?
 
         batch = pending.pop
         bytes = encode(batch)
-        remaining = deadline - monotonic_time
+        remaining = remaining_time(deadline)
         return FAILURE unless bytes && remaining.positive?
 
         if bytes.bytesize > @max_bytes
@@ -47,6 +45,8 @@ module Langfuse
 
         result = send_bytes(bytes, timeout: remaining)
         return result unless result == SUCCESS
+
+        @metrics_reporter.add_to_counter("langfuse.otlp_exporter.sent_spans", increment: batch.size)
       end
       SUCCESS
     end
@@ -59,6 +59,13 @@ module Langfuse
         @metrics_reporter.add_to_counter("langfuse.otlp_exporter.oversized_spans", increment: 1)
         @logger.warn("Langfuse skipped one oversized OTLP span (#{size} bytes, limit #{@max_bytes} bytes)")
       end
+    end
+
+    # A timed-out processor shutdown can close the transport while encoding
+    # or between requests. Treat shutdown as an exhausted send budget.
+    # @api private
+    def remaining_time(deadline)
+      @shutdown ? 0 : deadline - monotonic_time
     end
 
     def monotonic_time

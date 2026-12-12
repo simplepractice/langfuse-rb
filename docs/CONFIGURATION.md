@@ -123,10 +123,16 @@ record_value(metric, value:, labels: {})
 observe_value(metric, value:, labels: {})
 ```
 
-OpenTelemetry owns the metric names and labels. Reporter methods may run on
-application or export threads and must be fast, thread-safe, and nonblocking.
-Reporter failures log a warning without stopping export. The application owns
-reporter cleanup: shut down Langfuse first, then flush or close the reporter.
+OpenTelemetry batch processor counters describe the entire input batch. They
+can include locally skipped spans on success or already sent spans on failure.
+For the default exporter, `langfuse.otlp_exporter.sent_spans` counts spans in
+successful HTTP requests and `langfuse.otlp_exporter.oversized_spans` counts
+individual size drops. Splitting re-encodes smaller batches, so one input batch
+can produce multiple `otel.otlp_exporter.encode_duration` measurements.
+
+Reporter methods may run on application or export threads and must be fast,
+thread-safe, and nonblocking. Reporter failures log a warning without stopping
+export. Shut down Langfuse before flushing or closing the reporter.
 
 ## Environment Variables
 

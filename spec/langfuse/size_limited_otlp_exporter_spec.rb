@@ -19,8 +19,9 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
     span.to_span_data
   end
 
-  def exporter(limit)
-    described_class.new(max_bytes: limit, logger: logger, endpoint: endpoint, compression: "gzip")
+  def exporter(limit, metrics_reporter: nil)
+    described_class.new(max_bytes: limit, logger: logger, endpoint: endpoint, compression: "gzip",
+                        metrics_reporter: metrics_reporter)
   end
 
   def encoded_size(spans)
@@ -79,12 +80,27 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
   end
 
   it "propagates transport failure without resending a successful prefix" do
-    limited = exporter(2000)
+    reporter = class_spy(OpenTelemetry::SDK::Trace::Export::MetricsReporter)
+    limited = exporter(2000, metrics_reporter: reporter)
     allow(limited).to receive(:send_bytes).and_return(OpenTelemetry::SDK::Trace::Export::SUCCESS,
                                                       OpenTelemetry::SDK::Trace::Export::FAILURE)
     result = limited.export([span("first"), span("second"), span("third")])
     expect(result).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
     expect(limited).to have_received(:send_bytes).twice
+    expect(reporter).to have_received(:add_to_counter).with("langfuse.otlp_exporter.sent_spans", increment: 1).once
+  end
+
+  it "stops sending split requests if shutdown finishes between them" do
+    limited = exporter(2000)
+    allow(limited).to receive(:send_bytes).and_wrap_original do |method, bytes, timeout:|
+      method.call(bytes, timeout: timeout).tap { limited.shutdown }
+    end
+
+    result = limited.export([span("first"), span("second")])
+
+    expect(result).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
+    expect(bodies.size).to eq(1)
+    expect(bodies.first).to include("first")
   end
 
   it "does not export after shutdown" do
