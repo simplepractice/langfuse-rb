@@ -55,6 +55,34 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
     expect(logger).not_to have_received(:warn).with(/private-name|sensitive/)
   end
 
+  it "measures four-byte characters in bytes and keeps them intact across a split" do
+    rocket = "🚀" * 300
+    family = "👨‍👩‍👧‍👦🔥" * 40
+    batch = [span("rocket", rocket), span("family", family)]
+    limit = encoded_size(batch) - 1
+
+    expect(exporter(limit).export(batch)).to eq(OpenTelemetry::SDK::Trace::Export::SUCCESS)
+
+    expect(bodies.map(&:bytesize)).to eq(batch.map { |one| encoded_size([one]) })
+    expect(bodies.first.bytesize).to be > rocket.bytesize
+    values = bodies.map do |body|
+      request = Opentelemetry::Proto::Collector::Trace::V1::ExportTraceServiceRequest.decode(body)
+      request.resource_spans.first.scope_spans.first.spans.first.attributes.first.value.string_value
+    end
+    expect(values).to eq([rocket, family])
+  end
+
+  it "drops a span whose character count fits but whose byte size does not" do
+    rocket = "🚀" * 300
+    limit = rocket.bytesize - 1
+
+    expect(limit).to be > rocket.length
+    exporter(limit).export([span("rocket", rocket)])
+
+    expect(bodies).to be_empty
+    expect(logger).to have_received(:warn).with(/skipped 1 oversized OTLP span.*limit #{limit} bytes/).once
+  end
+
   it "logs one size summary per export while counting every oversized span" do
     reporter = class_spy(OpenTelemetry::SDK::Trace::Export::MetricsReporter)
     batch = [span("private-a", "a" * 3000), span("kept"), span("private-b", "b" * 9000), span("private-c", "c" * 5000)]

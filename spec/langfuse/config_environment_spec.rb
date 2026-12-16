@@ -81,6 +81,31 @@ RSpec.describe Langfuse::Config do
       clear_environment
     end
 
+    it "reads a zero or negative OTLP byte limit and rejects it in tracing validation" do
+      %w[0 -1 -67108864].each do |raw|
+        ENV["LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"] = raw
+        config = described_class.new do |candidate|
+          candidate.public_key = "pk_test_123"
+          candidate.secret_key = "sk_test_456"
+        end
+
+        expect(config.otel_max_batch_size_bytes).to eq(Integer(raw))
+        expect { config.validate_tracing! }.to raise_error(
+          Langfuse::ConfigurationError, "otel_max_batch_size_bytes must be a positive Integer"
+        )
+      end
+    ensure
+      clear_environment
+    end
+
+    it "uses the default OTLP byte limit for an empty value" do
+      ENV["LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"] = ""
+
+      expect(described_class.new.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
+    ensure
+      clear_environment
+    end
+
     def clear_environment
       %w[
         LANGFUSE_TIMEOUT
