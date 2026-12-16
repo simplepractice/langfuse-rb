@@ -12,11 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pass `experiment_id:` to `run_experiment` to share a run across workers. Each item reports its experiment ID, even on failure. Use `result.experiment_url` or `client.experiment_url(id)` to open the results (#136).
 - Read [experiments and items](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items`. Both require `from_start_time:` and paginate by cursor (#136).
 - Retry a failed project lookup with `client.project_id(retry_if_missing: true)` (#136).
-- Add `version:` to `get_dataset` and `list_dataset_items` to read dataset items as of a timestamp. Pass a `Time` or an RFC 3339 string with a timezone. Future versions raise `ArgumentError`. Concurrent calls to `items` on a fetched dataset share one load with the same timestamp across all pages (#137).
-- Add `DatasetClient#version` for the selected snapshot, and `DatasetItemClient#version` (item revision) and `DatasetItemClient#dataset_version` (snapshot the item was read from) (#137).
-- Add `dataset_version:` to `run_experiment`. Each dataset item root records the snapshot in `langfuse.experiment.item.version`; with `data:`, it only checks that every dataset item was read at that snapshot and raises `ArgumentError` otherwise. Unlike the JavaScript SDK, a version is never assigned to an item that was read without one (#137).
-- Add `input_schema:` and `expected_output_schema:` to `create_dataset`, with `DatasetClient#input_schema` and `DatasetClient#expected_output_schema` readers (#137).
-- Add `dataset_version:` to `create_dataset_run_item`; `DatasetItemClient#link` and `#run` send the item's snapshot as `datasetVersion` (#137).
+- Pass `input_schema:` and `expected_output_schema:` to `create_dataset` to validate item writes on the server (#137).
+- Pin [dataset items](docs/DATASETS.md#schemas-and-historical-items) with `version:` on `get_dataset` or `list_dataset_items`. Each page uses the same timestamp. Future timestamps raise `ArgumentError` (#137).
+- Use `dataset_version:` to select a snapshot for a named experiment or verify items passed as `data:`. Experiment item roots and legacy run links record the selected snapshot (#137).
 
 ### Changed
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).

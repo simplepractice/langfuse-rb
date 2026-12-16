@@ -36,9 +36,12 @@ API-returned nested input, expected-output, and metadata hashes have string keys
 | `DatasetItemClient` | `id`, `dataset_id`, `version`, `dataset_version`, `input`, `expected_output`, `metadata`, `source_trace_id`, `source_observation_id`, `status`, `created_at`, `updated_at` |
 
 Timestamps are `Time` or `nil`. Items expose `active?` and `archived?`; `status`
-is `"ACTIVE"` or `"ARCHIVED"`. `dataset.items` memoizes wrapped items from the
-response, or fetches them through `list_dataset_items` if none were embedded.
-Refetch the dataset to obtain a new view of its items.
+is `"ACTIVE"` or `"ARCHIVED"`. A fetched dataset caches `items`. Concurrent
+callers share one load across all pages. After a failure the next call retries.
+Fetch a new dataset to refresh its items.
+
+`Marshal` can store dataset and item objects built without a client, including
+objects from 0.12.4. Objects with an attached client cannot be marshalled.
 
 ## Schemas and Historical Items
 
@@ -58,49 +61,35 @@ items = client.list_dataset_items(dataset_name: dataset.name, version: snapshot,
 result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase })
 ```
 
-Choose a `Time` or RFC 3339 string with a timezone. The SDK rejects leap-second
-strings because Ruby would change the selected instant. Every page uses the same
-UTC timestamp. `pinned.version` and `item.dataset_version` on items read from that
-snapshot identify the selection. Use `item.version` to select the dataset as
-of that item's revision. A later edit can change `updated_at` on a historical
-item. Reuse `pinned.version` to reproduce the entire selected snapshot.
-The metadata endpoint returns current schemas and descriptions. Only the item
-list can read historical data, so pinned datasets ignore any embedded latest items.
-Omit `version:` for the latest items.
+Use `version:` to pin every item page to one UTC timestamp. Omit it for the
+latest items. Schemas, descriptions and `get_dataset_item` always reflect
+current data. Pinned datasets ignore embedded items and fetch the snapshot.
 
-The SDK sends the version with microsecond precision. The server truncates it to
-milliseconds; it does not round. Two timestamps in the same millisecond select
-the same snapshot, and a stored version reads back in milliseconds.
-`pinned.version` keeps the precision of the value you passed. A future timestamp
-can select different inputs after the next edit. The SDK raises `ArgumentError`
-before a request or task if the version is ahead of the client's clock.
-Keep the client clock synchronized with the server. If the server returns a
-revision ahead of the local clock, wait until the client reaches that instant.
-Once a read starts, each page uses the accepted version even if the clock changes.
+| Value | Meaning |
+| --- | --- |
+| `item.version` | Revision time of one item. Use it to select the dataset at that revision. A later edit can change `updated_at`. |
+| `pinned.version` | Selected snapshot, at the precision you supplied. Reuse it to repeat the read. |
+| `row.dataset_version` | Snapshot used to fetch this row, or `nil` for an unpinned read. |
 
-The `item.version` recipe needs the versioned dataset write path. Langfuse Cloud
-and current servers use it. A self-hosted server that updates items in place
-keeps `item.version` at the first write, so it cannot select a later revision.
+Use a `Time` or an RFC 3339 string with a time zone. Leap seconds and timestamps
+ahead of the client clock raise `ArgumentError`. If a server revision is ahead,
+wait until the local clock catches up. Clock changes during pagination do not
+affect the selection. The SDK sends microseconds and the server truncates to
+milliseconds.
 
-Each experiment item root records the snapshot in `langfuse.experiment.item.version`.
-For a named experiment pass `dataset_name:` and `dataset_version:` together.
-Items from a pinned dataset or versioned list carry their snapshot, so pass them
-as `data:` without `dataset_version:`. The SDK records a version only on an item
-that was read at that snapshot. With `data:`, `dataset_version:` is a check and
-does not assign a version. The SDK raises `ArgumentError` before it runs a task
-when a dataset item has no snapshot, such as an item from an unpinned list or
-`get_dataset_item`, or when its snapshot is in a different millisecond. Read
-such items again with `list_dataset_items(version:)` or `get_dataset(version:)`.
-Local rows stay unversioned. This is stricter than the JavaScript SDK, which
-records `datasetVersion` on any dataset item without a check. See
-[Architecture](ARCHITECTURE.md#invariants) for the rationale.
+Selecting an item revision requires versioned writes. Self-hosted servers that
+update items in place retain the first write's `item.version`.
 
-Concurrent calls to `items` on a fetched dataset share one load across all pages.
-If the request fails, the next call retries the load.
+### Run an Experiment on a Snapshot
 
-A `DatasetClient` or `DatasetItemClient` built without a client can be stored
-with `Marshal`, and objects stored by 0.12.4 still load. Objects that hold a
-client, such as the results of `get_dataset`, cannot be marshalled.
+- With `dataset_name:`, pass `dataset_version:` to select the snapshot.
+- With `data:`, pass the pinned items directly. An optional `dataset_version:`
+  checks every dataset item before the first task. An unpinned item or a snapshot
+  in another millisecond raises `ArgumentError`. Fetch those items again with
+  `list_dataset_items(version:)`. Local rows stay unversioned.
+
+Each pinned item's root observation records `langfuse.experiment.item.version`.
+See [Architecture](ARCHITECTURE.md#invariants) for the validation rule.
 
 ## List and Delete
 
@@ -143,7 +132,8 @@ end
 `item.run` returns the block value. It flushes and attempts the link before
 re-raising a task exception. Link failures can also raise.
 
-Both helpers send `datasetVersion` only for items read from a pinned snapshot.
+Both helpers send `datasetVersion` only for pinned items. For manual links,
+pass `dataset_version:` to `create_dataset_run_item`.
 
 ## Manage Runs
 

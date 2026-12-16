@@ -287,13 +287,9 @@ client.list_dataset_runs(dataset_name:, page: nil, limit: nil)
 client.delete_dataset_run(dataset_name:, run_name:)
 ```
 
-Use a `Time` or RFC 3339 timestamp with timezone for `version:`. A future
-`version:` or `dataset_version:` raises `ArgumentError`. The snapshot applies
-to item pages. Dataset metadata and direct `get_dataset_item` reads remain current.
-For named experiments, pass `dataset_version:` to select the same snapshot. With
-`data:`, `dataset_version:` only checks the items: a dataset item that was read
-without a snapshot, or at a snapshot in a different millisecond, raises
-`ArgumentError`. The SDK sends microseconds; the server truncates to milliseconds.
+`version:` pins item reads to a `Time` or RFC 3339 timestamp with a time zone.
+`dataset_version:` selects a snapshot for `dataset_name:` or validates items
+supplied as `data:`. See [snapshot rules](DATASETS.md#schemas-and-historical-items).
 
 Create/get dataset methods return `DatasetClient`; create/get item methods return
 `DatasetItemClient`. Dataset lists return one page of metadata hashes. Item and run

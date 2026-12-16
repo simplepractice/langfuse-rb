@@ -1,10 +1,11 @@
-Marshal dumps written by the released langfuse-rb 0.12.4 gem.
+These fixtures test that the SDK can load objects saved with `Marshal.dump`
+by langfuse-rb 0.12.4. The fixtures contain no client connections.
 
-- `populated_0_12_4.marshal`: `DatasetClient` with one embedded item, after `items` was called.
-- `unpopulated_0_12_4.marshal`: the same dataset before `items` was called.
-- `empty_0_12_4.marshal`: `DatasetClient` without items and without a client.
-- `item_0_12_4.marshal`: `DatasetItemClient` without a client.
+| Fixture | Contents |
+| --- | --- |
+| `populated_0_12_4.marshal` | Dataset with one embedded item after calling `items` |
+| `unpopulated_0_12_4.marshal` | Same dataset before calling `items` |
+| `empty_0_12_4.marshal` | Dataset without items |
+| `item_0_12_4.marshal` | Single dataset item |
 
-Each object was built without a client and written with `Marshal.dump`. The specs
-load them to prove that objects cached by 0.12.4 still work after an upgrade.
-Do not regenerate them with a later version.
+Keep the original 0.12.4 dumps when upgrading the SDK.
