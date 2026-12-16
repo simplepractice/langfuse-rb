@@ -6,9 +6,9 @@ module Langfuse
   # Normalize a dataset snapshot once so pagination and experiment attribution agree.
   #
   # Precision: {.parse} keeps the full precision of the given instant. {.format}
-  # truncates to microseconds for the wire. The server stores and compares
-  # versions at millisecond precision, so two instants in the same millisecond
-  # select the same snapshot, and a stored version reads back in milliseconds.
+  # truncates to microseconds for the wire. The server truncates a version to
+  # milliseconds before it stores or compares it, so two instants in the same
+  # millisecond select the same snapshot. {.same_snapshot?} applies that rule.
   # @api private
   module DatasetVersion
     INVALID_VERSION = "version must be a Time or RFC 3339 timestamp with timezone"
@@ -26,6 +26,19 @@ module Langfuse
     def self.format(value)
       parse(value)&.iso8601(6)
     end
+
+    # Compare as the server does: it truncates to milliseconds, it does not round.
+    # @api private
+    def self.same_snapshot?(left, right)
+      return false if left.nil? || right.nil?
+
+      server_milliseconds(left) == server_milliseconds(right)
+    end
+
+    def self.server_milliseconds(value)
+      (parse(value).to_r * 1000).floor
+    end
+    private_class_method :server_milliseconds
 
     # DateTime silently converts invalid offsets to UTC and rolls hour 24 into
     # the next day. It also maps second 60 to 59. Reject these inputs to avoid

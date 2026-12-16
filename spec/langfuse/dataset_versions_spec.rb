@@ -185,30 +185,43 @@ RSpec.describe "Dataset versions and schemas" do
       stub_request(:get, "#{api}/projects").to_return(body: '{"data":[{"id":"project"}]}', headers: headers)
     end
 
-    it "records the version on unpinned dataset items and leaves local rows unversioned" do
-      unpinned = dataset_item
-      client.run_experiment(name: "mixed", data: [unpinned, { input: "local" }], task: task,
-                            dataset_version: "2026-05-03T11:30:00.123456+02:00")
-
-      expect(recorded).to eq([version, nil])
-      expect(unpinned.dataset_version).to be_nil
+    def run_with(data, dataset_version)
+      client.run_experiment(name: "check", data: data, task: task, dataset_version: dataset_version)
     end
 
-    it "accepts the snapshot the items were read from" do
-      pinned = dataset_item(dataset_version: Time.iso8601(version))
-      client.run_experiment(name: "same", data: [pinned], task: task, dataset_version: version)
-
-      expect(recorded).to eq([version])
-    end
-
-    it "rejects a version that differs from an item's snapshot, and invalid versions" do
-      pinned = dataset_item(dataset_version: Time.iso8601(version))
-      expect do
-        client.run_experiment(name: "other", data: [pinned], task: task, dataset_version: Time.iso8601(version) + 1)
-      end.to raise_error(ArgumentError, /differs from the snapshot .* dataset item row .*Omit dataset_version/)
-      expect { client.run_experiment(name: "bad", data: [], task: task, dataset_version: "2026-05-03") }
-        .to raise_error(ArgumentError, /version must be a Time/)
+    it "rejects a dataset item that was not read at a snapshot before any task or request" do
+      expect { run_with([{ input: "local" }, dataset_item], version) }.to raise_error(
+        ArgumentError, /cannot be recorded for dataset item row .*list_dataset_items\(dataset_name:, version:\)/
+      )
       expect(recorded).to be_empty
+      expect(a_request(:any, /./)).not_to have_been_made
+    end
+
+    it "leaves local rows unversioned" do
+      run_with([{ input: "local" }], version)
+
+      expect(recorded).to eq([nil])
+    end
+
+    it "accepts versions in the millisecond that selected the items and records the snapshot that was read" do
+      pinned = dataset_item(dataset_version: Time.iso8601(version))
+      ["2026-05-03T09:30:00.123456Z", "2026-05-03T09:30:00.123000Z", "2026-05-03T11:30:00.123999+02:00"].each do |same|
+        run_with([pinned], same)
+      end
+
+      expect(recorded).to eq([version, version, version])
+    end
+
+    it "rejects versions in another millisecond, by truncation and not by rounding" do
+      pinned = dataset_item(dataset_version: Time.iso8601(version))
+      ["2026-05-03T09:30:00.124000Z", "2026-05-03T09:30:00.122999Z", Time.iso8601(version) + 1].each do |other|
+        expect { run_with([pinned], other) }.to raise_error(
+          ArgumentError, /differs from the snapshot .* dataset item row .*Omit dataset_version/
+        )
+      end
+      expect { run_with([], "2026-05-03") }.to raise_error(ArgumentError, /version must be a Time/)
+      expect(recorded).to be_empty
+      expect(a_request(:any, /./)).not_to have_been_made
     end
   end
 end

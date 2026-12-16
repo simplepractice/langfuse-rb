@@ -684,8 +684,8 @@ module Langfuse
     #   objects, e.g. when called from {DatasetClient#run_experiment})
     # @param dataset_name [String, nil] Dataset name to fetch items from
     # @param dataset_version [Time, String, nil] Item snapshot to fetch when using dataset_name.
-    #   With data:, the version to record on dataset items that carry no snapshot of their own;
-    #   local rows are not versioned
+    #   With data:, an assertion that every dataset item was read at that snapshot. It never
+    #   assigns a version to an item; local rows are not versioned
     # @param task [Proc] Callable receiving a single argument (the item).
     #   The item is a {DatasetItemClient} (when using dataset_name:) or
     #   {ExperimentItem} (when using data:). Tracing is handled automatically;
@@ -698,8 +698,8 @@ module Langfuse
     # @param run_name [String, nil] Explicit run name (nil or "" defaults to "name - timestamp")
     # @return [ExperimentResult]
     # @raise [ArgumentError] for invalid experiment IDs or data arguments
-    # @raise [ArgumentError] for an invalid dataset_version, or one that differs from the
-    #   snapshot an item in data: was read from
+    # @raise [ArgumentError] for an invalid dataset_version, or when a dataset item in data:
+    #   was read without a snapshot or at a different snapshot
     # rubocop:disable Metrics/ParameterLists
     def run_experiment(name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
                        evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil)
@@ -720,8 +720,7 @@ module Langfuse
         metadata: metadata,
         description: description,
         run_name: run_name,
-        experiment_id: experiment_id,
-        dataset_version: snapshot
+        experiment_id: experiment_id
       ).execute
     end
     # rubocop:enable Metrics/ParameterLists
@@ -816,15 +815,22 @@ module Langfuse
       data
     end
 
-    # An item read from one snapshot must not be recorded under another. Items
-    # without a snapshot take the caller's version, as in the JavaScript SDK.
+    # A recorded version must be provable: only an item that was read at a
+    # snapshot carries it. The JavaScript SDK labels any dataset item instead.
     # @api private
     def validate_item_snapshot!(item, snapshot)
-      return unless item.is_a?(DatasetItemClient) && item.dataset_version
-      return if DatasetVersion.format(item.dataset_version) == DatasetVersion.format(snapshot)
+      return unless item.is_a?(DatasetItemClient)
+      return if DatasetVersion.same_snapshot?(item.dataset_version, snapshot)
 
+      requested = DatasetVersion.format(snapshot)
+      if item.dataset_version.nil?
+        raise ArgumentError,
+              "dataset_version #{requested} cannot be recorded for dataset item #{item.id} because the item " \
+              "was not read at a snapshot. Read the items with list_dataset_items(dataset_name:, version:) " \
+              "or get_dataset(name, version:).items, or omit dataset_version:."
+      end
       raise ArgumentError,
-            "dataset_version #{DatasetVersion.format(snapshot)} differs from the snapshot " \
+            "dataset_version #{requested} differs from the snapshot " \
             "#{DatasetVersion.format(item.dataset_version)} that dataset item #{item.id} was read from. " \
             "Omit dataset_version: to keep each item's own snapshot, or list the items again with that version."
     end
