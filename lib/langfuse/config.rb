@@ -70,9 +70,6 @@ module Langfuse
     # @return [Integer] Number of events to batch before sending
     attr_accessor :batch_size
 
-    # @return [Integer] Maximum encoded bytes per default OTLP request before gzip
-    attr_accessor :otel_max_batch_size_bytes
-
     # @return [Integer] Interval in seconds to flush buffered events
     attr_accessor :flush_interval
 
@@ -323,6 +320,29 @@ module Langfuse
     # @param value [Numeric, String] Sampling rate from 0.0 to 1.0
     # @raise [ConfigurationError] if value is non-numeric or outside 0.0..1.0
     # @return [Float]
+    # Maximum encoded bytes per default OTLP request before gzip.
+    #
+    # An invalid setting never disables the client or tracing. The first read
+    # logs one warning and restores the default.
+    #
+    # @return [Integer] the configured limit, or the 64 MiB default
+    def otel_max_batch_size_bytes
+      @otel_max_batch_size_bytes_mutex.synchronize do
+        restore_default_otel_max_batch_size_bytes unless positive_integer?(@otel_max_batch_size_bytes)
+        @otel_max_batch_size_bytes
+      end
+    end
+
+    # @param value [Integer, nil] positive byte limit; nil selects the default.
+    #   Any other value is replaced by the default with one warning when the limit is first read.
+    # @return [Object] the assigned value
+    def otel_max_batch_size_bytes=(value)
+      @otel_max_batch_size_bytes_mutex.synchronize do
+        @otel_max_batch_size_bytes_source = "otel_max_batch_size_bytes"
+        @otel_max_batch_size_bytes = value.nil? ? DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES : value
+      end
+    end
+
     def sample_rate=(value)
       @sample_rate = coerce_sample_rate(value)
     end
@@ -352,11 +372,35 @@ module Langfuse
       @prompt_cache_observer = nil
       @tracing_async = DEFAULT_TRACING_ASYNC
       @batch_size = env_integer("LANGFUSE_FLUSH_AT") || DEFAULT_BATCH_SIZE
-      @otel_max_batch_size_bytes =
-        env_integer("LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES") || DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
+      initialize_otel_max_batch_size_bytes
       @flush_interval = env_float("LANGFUSE_FLUSH_INTERVAL") || DEFAULT_FLUSH_INTERVAL
       @score_queue_capacity = DEFAULT_SCORE_QUEUE_CAPACITY
       @job_queue = DEFAULT_JOB_QUEUE
+    end
+
+    # Keep an invalid environment value as written so the warning can show it.
+    # The warning waits for the first read, after the logger is configured.
+    def initialize_otel_max_batch_size_bytes
+      @otel_max_batch_size_bytes_mutex = Mutex.new
+      @otel_max_batch_size_bytes_source = "LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"
+      raw = env_value(@otel_max_batch_size_bytes_source)
+      parsed = Integer(raw, 10, exception: false) if raw
+      @otel_max_batch_size_bytes = positive_integer?(parsed) ? parsed : raw || DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
+    end
+
+    def restore_default_otel_max_batch_size_bytes
+      invalid = @otel_max_batch_size_bytes.inspect[0, 100]
+      @otel_max_batch_size_bytes = DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
+      return unless logger.respond_to?(:warn)
+
+      logger.warn(
+        "Langfuse ignored #{@otel_max_batch_size_bytes_source}=#{invalid}: expected a positive Integer. " \
+        "Using the default of #{DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES} bytes."
+      )
+    end
+
+    def positive_integer?(value)
+      value.is_a?(Integer) && value.positive?
     end
 
     def initialize_logger
@@ -418,10 +462,9 @@ module Langfuse
         raise ConfigurationError, "batch_size must be a positive Integer"
       end
 
-      unless otel_max_batch_size_bytes.is_a?(Integer) && otel_max_batch_size_bytes.positive?
-        raise ConfigurationError, "otel_max_batch_size_bytes must be a positive Integer"
-      end
-
+      # Reading the byte limit reports an invalid value once and restores the
+      # default. It never raises: a bad size cap must not stop the client or tracing.
+      otel_max_batch_size_bytes
       validate_positive_number!("flush_interval", flush_interval)
     end
 

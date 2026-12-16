@@ -155,13 +155,17 @@ RSpec.describe Langfuse::OtelSetup do
       )
     end
 
-    it "requires a positive integer OTLP byte limit" do
-      [0, -1, nil, 1.5, "1024"].each do |invalid|
-        config.otel_max_batch_size_bytes = invalid
-        expect do
-          described_class.setup(config)
-        end.to raise_error(Langfuse::ConfigurationError, /otel_max_batch_size_bytes/)
-      end
+    it "sets up tracing with the default OTLP byte limit when the configured limit is invalid" do
+      config.span_exporter = nil
+      config.otel_max_batch_size_bytes = 0
+      expect(Langfuse::SizeLimitedOtlpExporter).to receive(:build)
+        .with(hash_including(max_bytes: 64 * 1024 * 1024)).and_call_original
+
+      expect { described_class.setup(config) }.not_to raise_error
+      described_class.setup(config)
+
+      expect(described_class).to be_initialized
+      expect(logger).to have_received(:warn).with(/ignored otel_max_batch_size_bytes=0: expected a positive/).once
     end
 
     it "leaves custom exporter batches untouched by the OTLP byte limit" do

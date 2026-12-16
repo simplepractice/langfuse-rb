@@ -66,7 +66,6 @@ RSpec.describe Langfuse::Config do
       invalid_values = {
         "LANGFUSE_TIMEOUT" => "slow",
         "LANGFUSE_FLUSH_AT" => "many",
-        "LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES" => "1.5",
         "LANGFUSE_FLUSH_INTERVAL" => "often"
       }
 
@@ -81,29 +80,88 @@ RSpec.describe Langfuse::Config do
       clear_environment
     end
 
-    it "reads a zero or negative OTLP byte limit and rejects it in tracing validation" do
-      %w[0 -1 -67108864].each do |raw|
+    it "warns once and uses the default for an invalid OTLP byte limit variable" do
+      %w[0 -1 -67108864 1.5 abc 1e3].each do |raw|
         ENV["LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"] = raw
-        config = described_class.new do |candidate|
-          candidate.public_key = "pk_test_123"
-          candidate.secret_key = "sk_test_456"
-        end
+        logger = instance_double(Logger, debug: nil, info: nil, warn: nil, error: nil)
+        config = byte_limit_config(logger)
 
-        expect(config.otel_max_batch_size_bytes).to eq(Integer(raw))
-        expect { config.validate_tracing! }.to raise_error(
-          Langfuse::ConfigurationError, "otel_max_batch_size_bytes must be a positive Integer"
+        expect { config.validate! }.not_to raise_error
+        expect { config.validate_tracing! }.not_to raise_error
+        expect(config.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
+        expect(logger).to have_received(:warn).once.with(
+          "Langfuse ignored LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES=#{raw.inspect}: expected a positive Integer. " \
+          "Using the default of 67108864 bytes."
         )
       end
     ensure
       clear_environment
     end
 
-    it "uses the default OTLP byte limit for an empty value" do
+    it "uses the default OTLP byte limit for an empty value without a warning" do
       ENV["LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"] = ""
+      logger = instance_double(Logger, debug: nil, info: nil, warn: nil, error: nil)
 
-      expect(described_class.new.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
+      expect(byte_limit_config(logger).otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
+      expect(logger).not_to have_received(:warn)
     ensure
       clear_environment
+    end
+
+    it "warns once and uses the default for an invalid configured OTLP byte limit" do
+      [0, -1, 1.5, "1024", true, :large].each do |invalid|
+        logger = instance_double(Logger, debug: nil, info: nil, warn: nil, error: nil)
+        config = byte_limit_config(logger)
+        config.otel_max_batch_size_bytes = invalid
+
+        expect { Langfuse::Client.new(config) }.not_to raise_error
+        expect { config.validate_tracing! }.not_to raise_error
+        expect(config.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
+        expect(logger).to have_received(:warn).once.with(
+          /\ALangfuse ignored otel_max_batch_size_bytes=#{Regexp.escape(invalid.inspect)}: expected a positive/
+        )
+      end
+    end
+
+    it "treats a nil OTLP byte limit as the default without a warning" do
+      logger = instance_double(Logger, debug: nil, info: nil, warn: nil, error: nil)
+      config = byte_limit_config(logger)
+      config.otel_max_batch_size_bytes = nil
+
+      expect(config.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
+      expect(logger).not_to have_received(:warn)
+    end
+
+    it "warns again only after a new invalid OTLP byte limit is assigned" do
+      logger = instance_double(Logger, debug: nil, info: nil, warn: nil, error: nil)
+      config = byte_limit_config(logger)
+      config.otel_max_batch_size_bytes = 0
+      3.times { config.otel_max_batch_size_bytes }
+      config.otel_max_batch_size_bytes = 2048
+      expect(config.otel_max_batch_size_bytes).to eq(2048)
+      config.otel_max_batch_size_bytes = -2
+      3.times { config.validate_tracing! }
+
+      expect(logger).to have_received(:warn).twice
+    end
+
+    it "reports an invalid OTLP byte limit once across concurrent readers" do
+      logger = instance_double(Logger, debug: nil, info: nil, warn: nil, error: nil)
+      config = byte_limit_config(logger)
+      config.otel_max_batch_size_bytes = 0
+
+      limits = Array.new(8) { Thread.new { config.otel_max_batch_size_bytes } }.map(&:value)
+
+      expect(limits.uniq).to eq([64 * 1024 * 1024])
+      expect(logger).to have_received(:warn).once
+    end
+
+    def byte_limit_config(logger)
+      described_class.new do |candidate|
+        candidate.public_key = "pk_test_123"
+        candidate.secret_key = "sk_test_456"
+        candidate.logger = logger
+      end
     end
 
     def clear_environment
