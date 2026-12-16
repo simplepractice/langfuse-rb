@@ -70,6 +70,63 @@ RSpec.describe Langfuse::ExperimentReads do
     end
   end
 
+  # Rows verified against Langfuse Cloud: only an uppercase T, Z or +HH:MM offsets are accepted there.
+  {
+    "2026-12-15T10:00:00Z" => "2026-12-15T10:00:00Z",
+    "2026-12-15T10:00:00z" => "2026-12-15T10:00:00Z",
+    "2026-12-15t10:00:00Z" => "2026-12-15T10:00:00Z",
+    "2026-12-15T10:00:00+00:00" => "2026-12-15T10:00:00+00:00",
+    "2026-12-15T10:00:00-00:00" => "2026-12-15T10:00:00-00:00",
+    "2026-12-15T10:00:00+00" => "2026-12-15T10:00:00+00:00",
+    "2026-12-15T10:00:00+0000" => "2026-12-15T10:00:00+00:00",
+    "2026-12-15T10:00:00+01" => "2026-12-15T10:00:00+01:00",
+    "2026-12-15T10:00:00+0100" => "2026-12-15T10:00:00+01:00",
+    "2026-12-15T10:00:00-08:00" => "2026-12-15T10:00:00-08:00",
+    "2026-12-15T10:00:00+14:00" => "2026-12-15T10:00:00+14:00",
+    "2026-12-15T10:00Z" => "2026-12-15T10:00:00Z",
+    "2026-12-15T10:00+0100" => "2026-12-15T10:00:00+01:00",
+    "2026-12-15T10:00:00.1Z" => "2026-12-15T10:00:00.1Z",
+    "2026-12-15T10:00:00.123456789Z" => "2026-12-15T10:00:00.123456789Z",
+    "2026-12-15T10:00:00.123456+0100" => "2026-12-15T10:00:00.123456+01:00"
+  }.each do |written, sent|
+    it "sends the string bound #{written} as #{sent}" do
+      stub_request(:get, "#{base_url}/experiments").with(query: { fromStartTime: sent, toStartTime: sent })
+                                                   .to_return(body: page.to_json)
+      stub_request(:get, "#{base_url}/experiment-items").with(query: { fromStartTime: sent })
+                                                        .to_return(body: page.to_json)
+
+      client.list_experiments(from_start_time: written, to_start_time: written)
+      client.list_experiment_items(from_start_time: Struct.new(:iso8601).new(written))
+      expect(WebMock).to have_requested(:get, /experiment/).twice
+    end
+  end
+
+  [
+    "2026-12-15 10:00:00Z", "2026-12-15T10Z", "2026-12-15T10:00:00,123Z", "2026-12-15T24:00:00Z",
+    "2026-12-15T23:59:60Z", "2026-12-15T25:00:00Z", "2026-12-15T10:60:00Z", "2026-13-15T10:00:00Z",
+    "2026-02-30T10:00:00Z", "2026-W51-2T10:00:00Z", "2026-349T10:00:00Z", "20261215T100000Z",
+    "2026-12-15T10:00:00+24:00", "2026-12-15T10:00:00+01:60", "2026-12-15T10:00:00+1",
+    " 2026-12-15T10:00:00Z", "2026-12-15T10:00:00Z\n", "+002026-12-15T10:00:00Z", "yesterday"
+  ].each do |invalid|
+    it "rejects the string bound #{invalid.inspect} before any request" do
+      expect { client.list_experiments(from_start_time: invalid) }.to raise_error(ArgumentError, /Experiment bounds/)
+      expect { client.list_experiment_items(from_start_time: start, to_start_time: invalid) }
+        .to raise_error(ArgumentError, /Experiment bounds/)
+      expect(WebMock).not_to have_requested(:get, /experiment/)
+    end
+  end
+
+  it "keeps Time, DateTime and zoned time instants with microsecond precision" do
+    zoned = Class.new(Time).new(2026, 7, 1, 2, 0, Rational(123_456, 1_000_000), "+02:00")
+    [start, start.getlocal("-08:00"), DateTime.iso8601("2026-07-01T02:00:00.123456+02:00"), zoned].each do |value|
+      stub = stub_request(:get, "#{base_url}/experiments")
+             .with(query: { fromStartTime: "2026-07-01T00:00:00.123456Z" }).to_return(body: page.to_json)
+      client.list_experiments(from_start_time: value)
+      expect(stub).to have_been_requested.once
+      WebMock.reset!
+    end
+  end
+
   it "propagates API errors" do
     stub_request(:get, %r{/api/public/experiment-items}).to_return(status: 401)
     expect { client.list_experiment_items(from_start_time: start) }.to raise_error(Langfuse::UnauthorizedError)
