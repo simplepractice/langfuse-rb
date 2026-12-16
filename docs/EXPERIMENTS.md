@@ -142,8 +142,9 @@ scores = client.list_scores(experiment_id: result.experiment_id, fields: "subjec
 ```
 
 Both list methods require `from_start_time:` (inclusive) and accept `to_start_time:`
-(exclusive). Use `Time`, `DateTime`, or an ISO 8601 timestamp such as
-`"2026-01-31T00:00:00Z"`. Objects with `iso8601` must return the same format.
+(exclusive). The SDK sends `Time`, `DateTime` and `ActiveSupport::TimeWithZone`
+in UTC with microseconds. Strings and other `iso8601` results must include a time
+and offset, as in `"2026-01-31T00:00:00Z"`.
 
 Use a calendar date, `T`, hours and minutes, optional seconds and fractions,
 and `Z` or a signed offset (`±HH:MM`, `±HHMM` or `±HH`). The SDK normalizes

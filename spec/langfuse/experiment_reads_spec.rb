@@ -41,6 +41,24 @@ RSpec.describe Langfuse::ExperimentReads do
   end
 
   %i[list_experiments list_experiment_items].each do |method|
+    it "preserves both fractional bounds for a zoned time proxy in #{method}" do
+      # Model ActiveSupport::TimeWithZone without requiring Rails in the SDK.
+      proxy = Struct.new(:to_time) do
+        def is_a?(type) = type == Time || super
+        def iso8601 = to_time.iso8601
+      end
+      from = proxy.new(start.getlocal("-07:00"))
+      to = proxy.new((start + 60).getlocal("-07:00"))
+      path = method == :list_experiments ? "experiments" : "experiment-items"
+      query = { fromStartTime: "2026-07-01T00:00:00.123456Z", toStartTime: "2026-07-01T00:01:00.123456Z" }
+      request = stub_request(:get, "#{base_url}/#{path}")
+                .with(query: query)
+                .to_return(body: page.to_json, headers: { "Content-Type" => "application/json" })
+
+      client.public_send(method, from_start_time: from, to_start_time: to)
+      expect(request).to have_been_requested.once
+    end
+
     it "accepts DateTime and time-like bounds for #{method} without changing their instants" do
       from = DateTime.iso8601("2026-07-01T02:00:00.123456+02:00")
       to = Struct.new(:iso8601).new("2026-07-02T00:00:00Z")

@@ -78,6 +78,8 @@ module Langfuse
     private
 
     def experiment_time(value)
+      # TimeWithZone implements is_a?(Time). Converting before formatting preserves
+      # microseconds that its zero-argument iso8601 would omit.
       return value.to_time.getutc.iso8601(6) if value.is_a?(Time) || value.is_a?(DateTime)
 
       canonical = canonical_experiment_time(format_query_time(value))

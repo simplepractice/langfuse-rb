@@ -332,11 +332,10 @@ Langfuse::Evaluation.new(
 Both list methods return one page. Pass `from_start_time:` (inclusive) and
 optionally `to_start_time:` (exclusive). See [time formats and pagination](EXPERIMENTS.md#resume-and-read-results).
 
-Provide exactly one of `data` or `dataset_name` to the client method. The dataset
-method uses its current items. Both return `ExperimentResult`. Evaluations expose
-their constructor fields and `to_h`; only numeric, boolean, and categorical types
-are accepted. See [Experiments](EXPERIMENTS.md) for callable contracts, result
-objects, persistence limits, and v4 attribution.
+Pass either `data:` or `dataset_name:` to `client.run_experiment`.
+`dataset.run_experiment` uses the dataset's items. Both return `ExperimentResult`.
+Evaluations expose their constructor fields and `to_h`. Use numeric, boolean or
+categorical values. See [Experiments](EXPERIMENTS.md) for evaluators and results.
 
 ## URLs
 
