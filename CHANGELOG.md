@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Add `each_observation_page` to iterate cursor pages of `list_observations` with a block or an Enumerator. It follows the cursor through short and empty pages, accepts a starting `cursor` and a `max_items` row budget that keeps the final cursor resumable, and uses a 60-second per-request `timeout` (`nil` uses the client timeout). A page request that times out is not retried. A page request that gets a 429, 503, or 504 response is retried up to twice and waits for `Retry-After`, at most 60 seconds each time (#134).
-- Add a per-request `timeout:` keyword to `list_observations`. A request with an explicit timeout uses the scan retry rules: no retry after a timeout, and up to two retries for a 429, 503, or 504 response (#134).
+- Add `each_observation_page` to iterate cursor pages of `list_observations` with a block or an Enumerator. It follows the cursor through short and empty pages, accepts a starting `cursor` and a `max_items` row budget that keeps the final cursor resumable, and uses a 60-second per-request read `timeout` (`nil` uses the client timeout; the connect timeout is always the client timeout). A page request that times out while reading is not retried. A page request that gets a 429, 503, or 504 response is retried up to twice and waits for `Retry-After`, at most 60 seconds each time (#134).
+- Add a per-request read `timeout:` keyword to `list_observations`. A request with an explicit timeout uses the scan retry rules: no retry after a read timeout, and up to two retries for a 429, 503, or 504 response (#134).
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
 
 ### Changed
