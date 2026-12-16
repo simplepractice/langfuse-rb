@@ -68,7 +68,8 @@ module Langfuse
     # @param environment [Array<String>, nil] Filter by one or more environments
     # @param session_id [String, nil] Filter by session ID
     # @param version [String, nil] Filter by observation version
-    # @param timeout [Numeric, nil] Request timeout in seconds, defaults to the client timeout
+    # @param timeout [Numeric, nil] Request timeout in seconds, defaults to the client timeout.
+    #   A request with an explicit timeout is not sent again when it times out.
     # @param expand_metadata [String, nil] Comma-separated metadata keys to return non-truncated
     # @return [Hash] Full response hash with "data" rows and "meta" cursor info
     # @raise [ArgumentError] if the read is unbounded or the timeout is invalid
@@ -93,7 +94,8 @@ module Langfuse
                           expand_metadata: nil, timeout: nil)
       validate_bounded_observation_read!(trace_id, from_start_time, to_start_time)
       validate_observation_timeout!(timeout) unless timeout.nil?
-      params = build_observations_params(
+      fetch_observation_page(
+        timeout: timeout, retry_timeouts: timeout.nil?,
         from_start_time: from_start_time, to_start_time: to_start_time,
         trace_id: trace_id, fields: fields, cursor: cursor, limit: limit,
         filter: filter, name: name, user_id: user_id, type: type, level: level,
@@ -101,8 +103,6 @@ module Langfuse
         is_root_observation: is_root_observation, session_id: session_id,
         version: version, expand_metadata: expand_metadata
       )
-      request(:get, "/api/public/v2/observations", params: params, timeout: timeout,
-                                                   params_encoder: Faraday::FlatParamsEncoder)
     end
     # rubocop:enable Metrics/ParameterLists
 
@@ -208,6 +208,12 @@ module Langfuse
 
     def non_empty_string?(value)
       value.is_a?(String) && !value.strip.empty?
+    end
+
+    def fetch_observation_page(timeout:, retry_timeouts:, **)
+      request(:get, "/api/public/v2/observations", params: build_observations_params(**),
+                                                   timeout: timeout, retry_timeouts: retry_timeouts,
+                                                   params_encoder: Faraday::FlatParamsEncoder)
     end
 
     def build_observations_params(**options)

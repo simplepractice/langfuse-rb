@@ -241,7 +241,9 @@ filters at the backend. `expand_metadata` is a comma-separated list of metadata 
 Use `each_observation_page` with a block or as an Enumerator. Pass the same bounds
 and filters as `list_observations`. The iterator limits each request to the remaining
 `max_items` budget so the final cursor can resume the scan. The timeout applies
-only to the current observation request, in seconds.
+only to the current observation request, in seconds. `timeout: nil` uses the
+client timeout. An observation request with an explicit `timeout`, and each scan
+page, is not sent again when it times out.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.

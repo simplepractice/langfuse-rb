@@ -36,8 +36,16 @@ have a physical parent when upstream spans were filtered.
 Use `each_observation_page` with the same filters as `list_observations`.
 It yields each response, including short and empty pages, until the cursor
 is absent or the row budget is exhausted. Without a block it returns an
-Enumerator. Each request uses a 60-second timeout by default, independent of
-the global client timeout. Retries can increase the total time spent on a page.
+Enumerator. Invalid options, unknown filters and missing bounds raise
+`ArgumentError` when you call the method, also in the Enumerator form. A `nil`
+or empty `cursor` starts at the first page.
+
+Each request uses a 60-second timeout by default, independent of the global
+client timeout. Pass `timeout: nil` to use the client timeout. A page request
+that times out is not sent again, so the scan raises `Langfuse::ApiError` after
+one attempt. All other retry behavior is unchanged. `list_observations` follows
+the same rule when you pass `timeout:`.
+
 If the server repeats the requested cursor, the SDK raises `Langfuse::ApiError`
 before yielding that page.
 

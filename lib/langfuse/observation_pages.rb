@@ -6,26 +6,28 @@ module Langfuse
     # Iterate over observation pages, including short and empty pages with a continuation cursor.
     #
     # @param limit [Integer] Maximum rows per page (1 to 1000)
-    # @param cursor [String, nil] Starting cursor from a previous page
+    # @param cursor [String, nil] Starting cursor from a previous page. Nil or "" starts at the first page
     # @param max_items [Integer, nil] Total row budget, or nil for all matching rows
-    # @param timeout [Numeric] Request timeout in seconds for each page
+    # @param timeout [Numeric, nil] Request timeout in seconds for each page, or nil for the client timeout.
+    #   A page request that times out is not sent again
     # @param filters [Hash] Other filters accepted by {#list_observations}
     # @yieldparam page [Hash] Complete response including the next cursor
     # @return [Enumerator, nil] Enumerator without a block (use `.lazy` for lazy chaining), otherwise nil
-    # @raise [ArgumentError] for invalid limits, timeout or missing query bounds
+    # @raise [ArgumentError] for invalid limits, timeout, unknown filters or missing query bounds
     # @raise [ApiError] if a page cannot be fetched, is malformed or repeats the requested cursor
     def each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
       validate_scan_options!(limit, max_items, timeout)
+      validate_scan_filters!(filters)
+      cursor = nil if cursor == ""
       unless block_given?
         return enum_for(__method__, limit: limit, cursor: cursor, max_items: max_items, timeout: timeout, **filters)
       end
 
-      validate_bounded_observation_read!(filters[:trace_id], filters[:from_start_time], filters[:to_start_time])
       remaining = max_items
       while remaining.nil? || remaining.positive?
-        # Shrink the request instead of trimming a page, so its cursor resumes at the next unread row.
-        page_size = remaining ? [limit, remaining].min : limit
-        page = list_observations(**filters, cursor: cursor, limit: page_size, timeout: timeout)
+        page_size = scan_page_size(limit, remaining)
+        page = fetch_observation_page(**filters, cursor: cursor, limit: page_size,
+                                                 timeout: timeout, retry_timeouts: false)
         validate_observation_page!(page, page_size)
         cursor = next_observation_cursor(page, cursor)
         remaining -= page["data"].size if remaining
@@ -35,6 +37,11 @@ module Langfuse
     end
 
     private
+
+    # Shrink the request instead of trimming a page, so its cursor resumes at the next unread row.
+    def scan_page_size(limit, remaining)
+      remaining ? [limit, remaining].min : limit
+    end
 
     def validate_observation_page!(page, limit)
       unless page.is_a?(Hash) && page["data"].is_a?(Array) && page["data"].size <= limit
@@ -68,7 +75,18 @@ module Langfuse
         raise ArgumentError, "max_items must be a non-negative integer"
       end
 
-      validate_observation_timeout!(timeout)
+      validate_observation_timeout!(timeout) unless timeout.nil?
+    end
+
+    # Checked before an Enumerator is returned, so a bad call fails where it is written.
+    def validate_scan_filters!(filters)
+      accepted = method(:list_observations).parameters.map(&:last) - %i[cursor limit timeout]
+      unknown = filters.keys - accepted
+      unless unknown.empty?
+        raise ArgumentError, "unknown keyword#{'s' if unknown.size > 1}: #{unknown.map(&:inspect).join(', ')}"
+      end
+
+      validate_bounded_observation_read!(filters[:trace_id], filters[:from_start_time], filters[:to_start_time])
     end
   end
 end

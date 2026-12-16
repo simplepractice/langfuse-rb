@@ -717,15 +717,28 @@ module Langfuse
     # @param body [Hash, nil] JSON body (POST/PATCH)
     # @param params_encoder [Object, nil] Faraday query encoder for this request
     # @param timeout [Numeric, nil] Override for this request only, in seconds
+    # @param retry_timeouts [Boolean] Whether a timed-out request is sent again
     # @return [Hash] Parsed response body
-    def request(verb, path, params: nil, body: nil, params_encoder: nil, timeout: nil)
+    # rubocop:disable Metrics/ParameterLists
+    def request(verb, path, params: nil, body: nil, params_encoder: nil, timeout: nil, retry_timeouts: true)
       with_faraday_error_handling do
-        response = connection.public_send(verb, path, body || params) do |faraday_request|
+        http = retry_timeouts ? connection : scan_connection
+        response = http.public_send(verb, path, body || params) do |faraday_request|
           faraday_request.options.timeout = timeout if timeout
           faraday_request.options.params_encoder = params_encoder if params_encoder
         end
         handle_response(response)
       end
+    end
+    # rubocop:enable Metrics/ParameterLists
+
+    # @api private
+    # A scan page can run for the whole server time budget, so a timed-out page
+    # is reported instead of sent again. Status and connection retries are unchanged.
+    def scan_connection
+      @scan_connection ||= build_connection(
+        retry_settings: retry_options.merge(exceptions: retry_options[:exceptions] - [Faraday::TimeoutError])
+      )
     end
 
     def build_traces_params(**options)

@@ -46,6 +46,10 @@ on automatic HTTP-status retries outside the score transport. Prompt creation ca
 create another version when repeated, so retry it only when duplicate creation is
 acceptable or the previous outcome is known.
 
+Observation scans are the exception for timeouts. A page request from
+`each_observation_page`, and a `list_observations` request with an explicit
+`timeout:`, is sent once when it times out. Connection failures still retry.
+
 Tracing and asynchronous score export log delivery failures. A successful flush
 call does not prove backend persistence. Normal exit attempts a flush but cannot
 guarantee delivery during an outage. Use [bounded readback](DATA_ACCESS.md) when

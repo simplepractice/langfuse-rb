@@ -497,47 +497,94 @@ RSpec.describe Langfuse::ReadApi do
       expect(resumed.to_a.last["data"]).to eq([{ "id" => 4 }])
     end
 
-    it "sets the timeout per request and leaves the shared connection unchanged" do
+    it "sets the timeout per request and leaves the connections unchanged" do
       stub_page(cursor: nil, limit: 50, ids: [1])
-      connection = client.api_client.connection
-      original = connection.options.timeout
+      connections = [client.api_client.connection, client.api_client.send(:scan_connection)]
+      original = connections.map { |connection| connection.options.timeout }
       timeouts = []
-      allow(connection).to receive(:run_request).and_wrap_original do |method, *args, &block|
-        method.call(*args) do |request|
-          block.call(request)
-          timeouts << request.options.timeout
+      connections.each do |connection|
+        allow(connection).to receive(:run_request).and_wrap_original do |method, *args, &block|
+          method.call(*args) do |request|
+            block.call(request)
+            timeouts << request.options.timeout
+          end
         end
       end
       client.each_observation_page(trace_id: "trace", fields: "core").first
       client.each_observation_page(trace_id: "trace", fields: "core", timeout: 2.5).first
+      client.each_observation_page(trace_id: "trace", fields: "core", timeout: nil).first
       client.list_observations(trace_id: "trace", fields: "core", limit: 50)
-      expect(timeouts).to eq([60, 2.5, original])
-      expect(connection.options.timeout).to eq(original)
+      expect(timeouts).to eq([60, 2.5, client.config.timeout, client.config.timeout])
+      expect(connections.map { |connection| connection.options.timeout }).to eq(original)
+    end
+
+    it "sends a timed-out page once and leaves other retries unchanged" do
+      slow = { query: hash_including(traceId: "slow") }
+      timed_out = stub_request(:get, %r{/v2/observations}).with(slow).to_raise(Net::ReadTimeout)
+      [{}, { timeout: nil }].each do |options|
+        expect { client.each_observation_page(trace_id: "slow", **options).to_a }
+          .to raise_error(Langfuse::ApiError, /HTTP request failed/)
+      end
+      expect { client.list_observations(trace_id: "slow", timeout: 2) }.to raise_error(Langfuse::ApiError)
+      expect(timed_out).to have_been_made.times(3)
+
+      expect { client.list_observations(trace_id: "slow") }.to raise_error(Langfuse::ApiError)
+      expect(timed_out).to have_been_made.times(6)
+    end
+
+    it "keeps connection-failure retries and status handling for scan pages" do
+      refused = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "down"))
+                                                        .to_raise(Errno::ECONNREFUSED)
+      expect { client.each_observation_page(trace_id: "down").to_a }.to raise_error(Langfuse::ApiError)
+      expect(refused).to have_been_made.times(3)
+
+      busy = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "busy"))
+                                                     .to_return(status: 503, body: "{}")
+      expect { client.list_observations(trace_id: "busy") }.to raise_error(Langfuse::ApiError, /503/)
+      plain_attempts = WebMock::RequestRegistry.instance.times_executed(busy.request_pattern)
+      expect { client.each_observation_page(trace_id: "busy").to_a }.to raise_error(Langfuse::ApiError, /503/)
+      expect(busy).to have_been_made.times(plain_attempts * 2)
     end
 
     it "rejects invalid request timeouts before fetching single pages or scans" do
       [0, -1, "60", false, Float::NAN, Float::INFINITY, Complex(1, 1)].each do |timeout|
         expect { client.list_observations(trace_id: "trace", timeout: timeout) }
           .to raise_error(ArgumentError, /timeout/)
-        expect { client.each_observation_page(trace_id: "trace", timeout: timeout).to_a }
+        expect { client.each_observation_page(trace_id: "trace", timeout: timeout) }
           .to raise_error(ArgumentError, /timeout/)
       end
+    end
+
+    it "treats an empty starting cursor as the first page" do
+      stub_page(cursor: nil, limit: 50, ids: [1])
+      expect(client.each_observation_page(trace_id: "trace", fields: "core", cursor: "").to_a.size).to eq(1)
+      expect(a_request(:get, %r{/observations}).with(query: hash_including("cursor"))).not_to have_been_made
+    end
+
+    it "rejects missing bounds and unknown filters before returning an Enumerator" do
+      expect { client.each_observation_page }.to raise_error(ArgumentError, /from_start_time/)
+      expect { client.each_observation_page(from_start_time: from_time) }.to raise_error(ArgumentError, /to_start_time/)
+      expect { client.each_observation_page(trace_id: "trace", bogus: 1, max_items: 0) }
+        .to raise_error(ArgumentError, "unknown keyword: :bogus")
+      expect { client.each_observation_page(trace_id: "trace", bogus: 1, other: 2) { nil } }
+        .to raise_error(ArgumentError, "unknown keywords: :bogus, :other")
+      expect(a_request(:get, %r{/observations})).not_to have_been_made
     end
 
     it "validates query bounds without fetching when the budget is zero" do
       expect(client.each_observation_page(trace_id: "trace", max_items: 0).to_a).to be_empty
       expect(client.each_observation_page(from_start_time: from_time, to_start_time: to_time, max_items: 0).to_a)
         .to be_empty
-      expect { client.each_observation_page(max_items: 0).to_a }.to raise_error(ArgumentError, /from_start_time/)
+      expect { client.each_observation_page(max_items: 0) }.to raise_error(ArgumentError, /from_start_time/)
       expect { client.each_observation_page(from_start_time: from_time, max_items: 0) { nil } }
         .to raise_error(ArgumentError, /to_start_time/)
       expect(a_request(:get, %r{/observations})).not_to have_been_made
     end
 
     it "rejects unbounded scans and invalid options" do
-      expect { client.each_observation_page.to_a }.to raise_error(ArgumentError, /from_start_time/)
+      expect { client.each_observation_page }.to raise_error(ArgumentError, /from_start_time/)
       [{ limit: 0 }, { limit: 1001 }, { max_items: -1 }, { max_items: 0.5 }].each do |options|
-        expect { client.each_observation_page(trace_id: "trace", **options).to_a }.to raise_error(ArgumentError)
+        expect { client.each_observation_page(trace_id: "trace", **options) }.to raise_error(ArgumentError)
       end
     end
 
