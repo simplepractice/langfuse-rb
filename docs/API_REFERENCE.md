@@ -329,6 +329,10 @@ Langfuse::Evaluation.new(
 )
 ```
 
+Experiment time bounds take `Time`, `DateTime`, or ISO 8601 strings with a time and
+a UTC offset. See [Experiments](EXPERIMENTS.md#resume-and-read-results) for the
+accepted string forms.
+
 Provide exactly one of `data` or `dataset_name` to the client method. The dataset
 method uses its current items. Both return `ExperimentResult`. Evaluations expose
 their constructor fields and `to_h`; only numeric, boolean, and categorical types

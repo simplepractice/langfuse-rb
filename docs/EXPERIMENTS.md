@@ -158,8 +158,11 @@ scores = client.list_scores(experiment_id: result.experiment_id, fields: "subjec
 
 Both experiment endpoints require an inclusive `from_start_time:` and accept an
 exclusive `to_start_time:`. Supply `Time` or `DateTime` values, or ISO 8601 strings
-with a time and a UTC offset such as `"2026-01-31T00:00:00Z"`. Other objects that
-respond to `iso8601` must return that form. A plain `Date` or a string without a
-time and offset raises `ArgumentError` before any request. Pass `page.dig("meta", "cursor")` as `cursor:` with
+with a date, a time, and a UTC offset such as `"2026-01-31T00:00:00Z"`. Other objects
+that respond to `iso8601` must return that form. Seconds and fractional seconds are
+optional. The API accepts only an uppercase `T`, and `Z` or a `+HH:MM` offset, so the
+SDK sends `t`, `z`, `+HHMM`, and `+HH` in that form without changing the instant.
+A plain `Date`, a string without a time and offset, a space separator, week or
+ordinal dates, hour 24, and leap seconds raise `ArgumentError` before any request. Pass `page.dig("meta", "cursor")` as `cursor:` with
 unchanged filters to continue. Item scores and run scores appear on their
 respective endpoints. Use `list_scores` for independent, paginated score readback.
