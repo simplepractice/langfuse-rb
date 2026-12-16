@@ -88,7 +88,7 @@ RSpec.describe "Dataset versions and schemas" do
   it "accepts the current instant and rejects future snapshots before requests or tasks" do
     now = Time.iso8601(version)
     allow(Time).to receive(:now).and_return(now)
-    expect(Langfuse::DatasetVersion.select(version)).to eq(now)
+    expect(Langfuse::DatasetVersion.select(version).time).to eq(now)
 
     future = (now + 1).getlocal("+02:00").iso8601(6)
     expect { client.get_dataset("example", version: future) }.to raise_error(ArgumentError, /future/)
@@ -113,6 +113,65 @@ RSpec.describe "Dataset versions and schemas" do
     expect(items.map(&:id)).to eq(%w[row-1 row-2])
     expect(items.map { |item| Langfuse::DatasetVersion.format(item.dataset_version) }).to eq([version, version])
     expect { client.get_dataset("example", version: version) }.to raise_error(ArgumentError, /future/)
+  end
+
+  describe "when the clock moves backwards after snapshot selection" do
+    let(:instant) { Time.iso8601(version) }
+
+    before do
+      allow(Time).to receive(:now).and_return(instant)
+      stub_items(page: 1, pages: 1)
+    end
+
+    it "loads a pinned dataset but checks the clock on a new selection" do
+      stub_request(:get, "#{api}/v2/datasets/example").to_return(body: dataset.to_json, headers: headers)
+      pinned = client.get_dataset("example", version: version)
+      allow(Time).to receive(:now).and_return(instant - 60)
+
+      expect(pinned.items.first.dataset_version).to eq(instant)
+      expect { client.list_dataset_items(dataset_name: "example", version: pinned.version) }
+        .to raise_error(ArgumentError, /future/)
+    end
+
+    it "keeps the snapshot when delegating a single page to the API client" do
+      allow(client.api_client).to receive(:list_dataset_items).and_wrap_original do |method, **options|
+        allow(Time).to receive(:now).and_return(instant - 60)
+        method.call(**options)
+      end
+
+      items = client.list_dataset_items(dataset_name: "example", version: version, page: 1, limit: 50)
+      expect(items.first.dataset_version).to eq(instant)
+    end
+
+    it "runs a named experiment using the snapshot selected before fetching items" do
+      stub_request(:get, "#{api}/projects").to_return(body: '{"data":[{"id":"project"}]}', headers: headers)
+      allow(client).to receive(:list_dataset_items).and_wrap_original do |method, **options|
+        allow(Time).to receive(:now).and_return(instant - 60)
+        method.call(**options)
+      end
+
+      result = client.run_experiment(name: "named", dataset_name: "example", dataset_version: version,
+                                     task: :dataset_version.to_proc)
+      expect(result.item_results.first.output).to eq(instant)
+    end
+
+    it "links a completed task and a manual trace with the original timestamp" do
+      item = client.list_dataset_items(dataset_name: "example", version: version).first
+      link = stub_request(:post, "#{api}/dataset-run-items")
+             .with(body: hash_including("datasetVersion" => version))
+             .to_return(status: 201, body: "{}", headers: headers)
+
+      output = item.run(run_name: "traced") do
+        allow(Time).to receive(:now).and_return(instant - 60)
+        "done"
+      end
+      item.link(trace_id: "trace", run_name: "manual")
+
+      expect(output).to eq("done")
+      expect(link).to have_been_requested.twice
+      expect { client.create_dataset_run_item(dataset_item_id: item.id, run_name: "new", dataset_version: instant) }
+        .to raise_error(ArgumentError, /future/)
+    end
   end
 
   it "records the pinned timestamp on experiment roots and leaves children unversioned" do

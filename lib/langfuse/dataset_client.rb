@@ -46,7 +46,7 @@ module Langfuse
     attr_reader :expected_output_schema
 
     # @return [Time, nil] UTC timestamp of the selected item snapshot, or nil for latest
-    attr_reader :version
+    def version = DatasetVersion.parse(@version)
 
     # @return [Time, nil] Timestamp when the dataset was created
     attr_reader :created_at
@@ -70,7 +70,7 @@ module Langfuse
       @updated_at = parse_timestamp(dataset_data["updatedAt"])
       @input_schema = dataset_data["inputSchema"]
       @expected_output_schema = dataset_data["expectedOutputSchema"]
-      @version = DatasetVersion.parse(version)
+      @version = DatasetVersion.for_wrapper(version, client: client)
       @raw_items = dataset_data["items"] || []
       @client = client
       @items_mutex = Mutex.new if client

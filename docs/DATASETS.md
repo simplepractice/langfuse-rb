@@ -73,9 +73,10 @@ current data. Pinned datasets ignore embedded items and fetch the snapshot.
 
 Use a `Time` or an RFC 3339 string with a time zone. Leap seconds and timestamps
 ahead of the client clock raise `ArgumentError`. If a server revision is ahead,
-wait until the local clock catches up. Clock changes during pagination do not
-affect the selection. The SDK sends microseconds and the server truncates to
-milliseconds.
+wait until the local clock catches up. A clock change after selection does not
+affect item loads, experiments or links for that snapshot. Passing the timestamp
+to a new request checks the clock again. The SDK sends microseconds and the
+server truncates to milliseconds.
 
 Selecting an item revision requires versioned writes. Self-hosted servers that
 update items in place retain the first write's `item.version`.

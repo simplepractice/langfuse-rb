@@ -14,19 +14,34 @@ module Langfuse
     INVALID_VERSION = "version must be a Time or RFC 3339 timestamp with timezone"
     private_constant :INVALID_VERSION
 
+    # Only internal calls carry the selection. Public readers return a plain Time
+    # so passing it to another request always starts a new selection.
+    Selection = Data.define(:time)
+    private_constant :Selection
+
     # Only a new snapshot selection depends on the local clock. Rechecking it
     # while reading pages or recording spans can invalidate an accepted version
     # if the clock moves backwards.
     # @api private
     def self.select(value)
-      snapshot = parse(value)
-      raise ArgumentError, "dataset version cannot be in the future" if snapshot && snapshot > Time.now
+      return value if value.nil? || value.is_a?(Selection)
 
-      snapshot
+      time = parse(value)
+      raise ArgumentError, "dataset version cannot be in the future" if time > Time.now
+
+      Selection.new(time)
+    end
+
+    # Attached objects reuse their selection for later requests. Detached ones
+    # store a plain Time so older SDK versions can still load their Marshal dumps.
+    # @api private
+    def self.for_wrapper(value, client:)
+      client ? select(value) : parse(value)
     end
 
     def self.parse(value)
       return nil if value.nil?
+      return value.time if value.is_a?(Selection)
 
       value = parse_timestamp(value) if value.is_a?(String)
       raise ArgumentError, INVALID_VERSION unless value.is_a?(Time)

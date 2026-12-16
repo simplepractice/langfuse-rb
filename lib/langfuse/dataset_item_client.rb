@@ -25,7 +25,7 @@ module Langfuse
     attr_reader :dataset_id
 
     # @return [Time, nil] UTC timestamp of the selected dataset snapshot
-    attr_reader :dataset_version
+    def dataset_version = DatasetVersion.parse(@dataset_version)
 
     # @return [Time, nil] Timestamp of this item's revision, when returned by the API
     attr_reader :version
@@ -63,7 +63,7 @@ module Langfuse
     def initialize(item_data, client: nil, dataset_version: nil)
       validate_item_data!(item_data)
       @id = item_data["id"]
-      @dataset_version = DatasetVersion.parse(dataset_version)
+      @dataset_version = DatasetVersion.for_wrapper(dataset_version, client: client)
       @version = parse_timestamp(item_data["version"])
       @dataset_id = item_data["datasetId"]
       @input = item_data["input"]
