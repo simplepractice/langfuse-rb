@@ -41,17 +41,12 @@ timestamp. Asynchronous failures follow the retention and rejection rules in
 [Scoring](SCORING.md#batching-behavior); `create_score!` raises if acceptance fails.
 For a retry across separate calls, reuse the same `id`, `timestamp`, and score data.
 
-Other API requests retry connection failures and timeouts up to twice. Do not rely
-on automatic HTTP-status retries outside the score transport. Prompt creation can
-create another version when repeated, so retry it only when duplicate creation is
-acceptable or the previous outcome is known.
+[Observation scans](DATA_ACCESS.md#cursor-pagination) retry connection failures
+and HTTP 429, 503 and 504 up to twice. A read timeout ends the scan immediately.
+`list_observations` uses this policy only with a numeric `timeout:`.
 
-Observation scans are the exception. A page request from
-`each_observation_page`, and a `list_observations` request with an explicit
-`timeout:`, is sent once when it times out while it reads the response.
-Connection failures (connect timeouts included) and HTTP 429, 503 and 504
-responses retry up to twice. The wait is the `Retry-After` value, at most 60
-seconds, or 1 and then 2 seconds. The connect timeout is the client timeout.
+Other API requests retry connection failures and timeouts up to twice. Repeating
+a prompt creation request can create another version.
 
 Tracing and asynchronous score export log delivery failures. A successful flush
 call does not prove backend persistence. Normal exit attempts a flush but cannot

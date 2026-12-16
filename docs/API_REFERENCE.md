@@ -204,9 +204,9 @@ and batch delivery limits.
 
 ## Data Access
 
-These calls return parsed response hashes, including `data` and any pagination
-`meta`. List calls return one page; callers advance the cursor themselves.
-Observation `input` and `output` remain JSON-encoded strings inside that response.
+List methods return one page as a hash with `data` and pagination `meta`.
+Pass the cursor to fetch the next page, or use `each_observation_page` to
+iterate automatically. Observation `input` and `output` remain JSON strings.
 
 ```ruby
 client.list_observations(
@@ -238,14 +238,9 @@ strings. `environment` is an array of strings. `type` uses uppercase names such 
 `filter` is a JSON string of structured filters and takes precedence over individual
 filters at the backend. `expand_metadata` is a comma-separated list of metadata keys.
 
-Use `each_observation_page` with a block or as an Enumerator. Pass the same bounds
-and filters as `list_observations`. The iterator limits each request to the remaining
-`max_items` budget so the final cursor can resume the scan. The timeout is the
-read timeout of the current observation request, in seconds; the connect timeout
-stays the client timeout. `timeout: nil` uses the client timeout. An observation
-request with an explicit `timeout`, and each scan page, is not sent again after a
-read timeout. It is sent again up to two times for a connection failure or a
-429, 503 or 504 response. See [Data Access](DATA_ACCESS.md#cursor-pagination).
+`each_observation_page` yields pages or returns an Enumerator. `max_items:`
+limits rows per call. See [cursor pagination](DATA_ACCESS.md#cursor-pagination)
+for resuming scans and setting read timeouts.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.

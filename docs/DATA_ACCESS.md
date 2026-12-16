@@ -33,32 +33,14 @@ have a physical parent when upstream spans were filtered.
 
 ### Cursor Pagination
 
-Use `each_observation_page` with the same filters as `list_observations`.
-It yields each response, including short and empty pages, until the cursor
-is absent or the row budget is exhausted. Without a block it returns an
-Enumerator. Invalid options, unknown filters and missing bounds raise
-`ArgumentError` when you call the method, also in the Enumerator form. A `nil`
-or empty `cursor` starts at the first page.
+`each_observation_page` accepts the same bounds and filters as `list_observations`.
+It yields complete responses or returns an Enumerator. Invalid options, unknown
+filters and missing bounds raise `ArgumentError` immediately, even without a block.
 
-Each request waits up to 60 seconds for the response by default, independent
-of the global client timeout. The `timeout` option is a read timeout. The
-connect timeout stays the client timeout. Pass `timeout: nil` to use the client
-timeout for both.
-
-A page request that times out while it waits for the response is not sent
-again. The scan raises `Langfuse::ApiError` after one attempt. A page request
-that cannot connect (connect timeout included), or that gets a 429, 503 or 504
-response, is sent again up to two times. Before a retry the SDK waits for the
-`Retry-After` value, at most 60 seconds for each wait, or 1 and then 2 seconds
-without that header. If the last attempt also fails, the scan raises
-`Langfuse::ApiError`; resume from the cursor of the last page you processed.
-`list_observations` uses these scan rules only with a numeric `timeout:`.
-Omitting it or passing `nil` keeps ordinary read retries. The SDK retries read
-timeouts up to twice and returns HTTP errors immediately.
-`each_observation_page(timeout: nil)` keeps scan retries with the client timeout.
-
-If the server repeats the requested cursor, the SDK raises `Langfuse::ApiError`
-before yielding that page.
+Start with a `nil` or empty cursor. The iterator follows the cursor through short
+and empty pages until the server returns no cursor or the row budget runs out.
+`limit:` sets the page size (1–1000). `max_items:` caps rows per call and shrinks
+the final request so the next cursor starts at the first unread row.
 
 ```ruby
 window_end = Time.now.utc
@@ -72,9 +54,24 @@ Langfuse.client.each_observation_page(**options) do |page|
   cursor = page.dig("meta", "cursor")
 end
 
-# Each call gets its own 250-row budget. Resume after processing the last page.
-next_pages = Langfuse.client.each_observation_page(**options, cursor: cursor) unless cursor.to_s.empty?
+# Resume with the same bounds and filters for up to 250 more rows.
+unless cursor.to_s.empty?
+  next_pages = Langfuse.client.each_observation_page(**options, cursor: cursor)
+end
 ```
+
+Save the cursor only after processing the whole page. A failed request, malformed
+page or repeated request cursor raises `Langfuse::ApiError` before the page is yielded.
+
+| Request | Read timeout | Retries on read timeout | Retries on HTTP 429, 503 or 504 |
+| --- | --- | --- | --- |
+| `each_observation_page` | 60 seconds by default, client timeout for `nil` | None | Up to 2 |
+| `list_observations(timeout: seconds)` | Specified seconds | None | Up to 2 |
+| `list_observations` with `timeout:` omitted or `nil` | Client timeout | Up to 2 | None |
+
+Both methods accept a positive `timeout:` in seconds. Connections always use
+the client timeout and retry up to twice on failure. Scans honor `Retry-After`
+up to 60 seconds per wait. Without it, delays are about 1 and 2 seconds.
 
 ## Query Metrics
 
