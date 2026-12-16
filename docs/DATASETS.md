@@ -68,10 +68,12 @@ The metadata endpoint returns current schemas and descriptions. Only the item
 list can read historical data, so pinned datasets ignore any embedded latest items.
 Omit `version:` for the latest items.
 
-The SDK sends the version with microsecond precision. The server stores and
-compares versions at millisecond precision. Two timestamps in the same
-millisecond select the same snapshot, and a stored version reads back in
-milliseconds. `pinned.version` keeps the precision of the value you passed.
+The SDK sends the version with microsecond precision. The server truncates it to
+milliseconds; it does not round. Two timestamps in the same millisecond select
+the same snapshot, and a stored version reads back in milliseconds.
+`pinned.version` keeps the precision of the value you passed. Use a version that
+is not later than the present time. A later version returns the latest items now
+and can return different items after the next edit.
 
 The `item.version` recipe needs the versioned dataset write path. Langfuse Cloud
 and current servers use it. A self-hosted server that updates items in place
@@ -80,11 +82,18 @@ keeps `item.version` at the first write, so it cannot select a later revision.
 Each experiment item root records the snapshot in `langfuse.experiment.item.version`.
 For a named experiment pass `dataset_name:` and `dataset_version:` together.
 Items from a pinned dataset or versioned list carry their snapshot, so pass them
-as `data:` without `dataset_version:`. With `data:`, `dataset_version:` records
-that version on dataset items that have no snapshot, such as items from an
-unpinned list or `get_dataset_item`. The SDK does not check that those items match
-the version. Local rows stay unversioned. The SDK raises `ArgumentError` when
-`dataset_version:` differs from the snapshot an item was read from.
+as `data:` without `dataset_version:`. The SDK records a version only on an item
+that was read at that snapshot. With `data:`, `dataset_version:` is a check and
+does not assign a version. The SDK raises `ArgumentError` before it runs a task
+when a dataset item has no snapshot, such as an item from an unpinned list or
+`get_dataset_item`, or when its snapshot is in a different millisecond. Read
+such items again with `list_dataset_items(version:)` or `get_dataset(version:)`.
+Local rows stay unversioned. This is stricter than the JavaScript SDK, which
+records `datasetVersion` on any dataset item without a check.
+
+A `DatasetClient` or `DatasetItemClient` built without a client can be stored
+with `Marshal`, and objects stored by 0.12.4 still load. Objects that hold a
+client, such as the results of `get_dataset`, cannot be marshalled.
 
 ## List and Delete
 

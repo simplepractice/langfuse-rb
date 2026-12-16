@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `Client#project_id(retry_if_missing: true)` to retry a failed or empty project lookup. Concurrent callers share one request (#136).
 - Add `version:` to `get_dataset` and `list_dataset_items` to read dataset items as of a timestamp. Pass a `Time` or an RFC 3339 string with a timezone; every page uses the same UTC timestamp (#137).
 - Add `DatasetClient#version` for the selected snapshot, and `DatasetItemClient#version` (item revision) and `DatasetItemClient#dataset_version` (snapshot the item was read from) (#137).
-- Add `dataset_version:` to `run_experiment`. Each dataset item root records the snapshot in `langfuse.experiment.item.version`; with `data:`, the version applies to dataset items that carry no snapshot (#137).
+- Add `dataset_version:` to `run_experiment`. Each dataset item root records the snapshot in `langfuse.experiment.item.version`; with `data:`, it only checks that every dataset item was read at that snapshot and raises `ArgumentError` otherwise. Unlike the JavaScript SDK, a version is never assigned to an item that was read without one (#137).
 - Add `input_schema:` and `expected_output_schema:` to `create_dataset`, with `DatasetClient#input_schema` and `DatasetClient#expected_output_schema` readers (#137).
 - Add `dataset_version:` to `create_dataset_run_item`; `DatasetItemClient#link` and `#run` send the item's snapshot as `datasetVersion` (#137).
 

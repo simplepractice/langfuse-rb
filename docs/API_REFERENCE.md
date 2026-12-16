@@ -290,8 +290,9 @@ client.delete_dataset_run(dataset_name:, run_name:)
 Use a `Time` or RFC 3339 timestamp with timezone for `version:`. The snapshot applies
 to item pages. Dataset metadata and direct `get_dataset_item` reads remain current.
 For named experiments, pass `dataset_version:` to select the same snapshot. With
-`data:`, `dataset_version:` labels dataset items that carry no snapshot. The SDK
-sends microseconds; the server compares at millisecond precision.
+`data:`, `dataset_version:` only checks the items: a dataset item that was read
+without a snapshot, or at a snapshot in a different millisecond, raises
+`ArgumentError`. The SDK sends microseconds; the server truncates to milliseconds.
 
 Create/get dataset methods return `DatasetClient`; create/get item methods return
 `DatasetItemClient`. Dataset lists return one page of metadata hashes. Item and run
