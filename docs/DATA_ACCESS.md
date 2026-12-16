@@ -40,13 +40,15 @@ Enumerator. Invalid options, unknown filters and missing bounds raise
 `ArgumentError` when you call the method, also in the Enumerator form. A `nil`
 or empty `cursor` starts at the first page.
 
-Each request uses a 60-second timeout by default, independent of the global
-client timeout. Pass `timeout: nil` to use the client timeout.
+Each request waits up to 60 seconds for the response by default, independent
+of the global client timeout. The `timeout` option is a read timeout. The
+connect timeout stays the client timeout. Pass `timeout: nil` to use the client
+timeout for both.
 
-A page request that times out, while it connects or while it waits for the
-response, is not sent again. The scan raises `Langfuse::ApiError` after one
-attempt. A page request that gets a 429, 503 or 504 response, or another
-connection failure, is sent again up to two times. The SDK waits for the
+A page request that times out while it waits for the response is not sent
+again. The scan raises `Langfuse::ApiError` after one attempt. A page request
+that cannot connect (connect timeout included), or that gets a 429, 503 or 504
+response, is sent again up to two times. Before a retry the SDK waits for the
 `Retry-After` value, at most 60 seconds for each wait, or 1 and then 2 seconds
 without that header. If the last attempt also fails, the scan raises
 `Langfuse::ApiError`; resume from the cursor of the last page you processed.

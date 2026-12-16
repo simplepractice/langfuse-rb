@@ -716,15 +716,15 @@ module Langfuse
     # @param params [Hash, nil] Query string params (GET/DELETE)
     # @param body [Hash, nil] JSON body (POST/PATCH)
     # @param params_encoder [Object, nil] Faraday query encoder for this request
-    # @param timeout [Numeric, nil] Override for this request only, in seconds
-    # @param retry_timeouts [Boolean] Whether a timed-out request is sent again
+    # @param timeout [Numeric, nil] Read timeout for this request only, in seconds
+    # @param retry_timeouts [Boolean] Whether a request that timed out while reading is sent again
     # @return [Hash] Parsed response body
     # rubocop:disable Metrics/ParameterLists
     def request(verb, path, params: nil, body: nil, params_encoder: nil, timeout: nil, retry_timeouts: true)
       with_faraday_error_handling do
         http = retry_timeouts ? connection : scan_connection
         response = http.public_send(verb, path, body || params) do |faraday_request|
-          faraday_request.options.timeout = timeout if timeout
+          apply_read_timeout(faraday_request.options, timeout) if timeout
           faraday_request.options.params_encoder = params_encoder if params_encoder
         end
         handle_response(response)
@@ -732,33 +732,35 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
+    # @api private
+    # The override is for the response wait. Connecting keeps the client timeout,
+    # so a stalled connect fails fast and can be retried without a server scan.
+    def apply_read_timeout(request_options, timeout)
+      request_options.timeout = timeout
+      request_options.open_timeout = @timeout
+    end
+
     # Longest wait before one scan retry, in seconds. A larger Retry-After is shortened to this value.
     SCAN_RETRY_MAX_WAIT = 60
     private_constant :SCAN_RETRY_MAX_WAIT
 
     # @api private
     # A scan page can run for the whole server time budget, so a page that
-    # timed out (connect or read) is reported instead of sent again. A page is
-    # an idempotent GET, so 429, 503 and 504 responses are sent again.
+    # timed out while reading is reported instead of sent again. A page is an
+    # idempotent GET, so 429, 503 and 504 responses are sent again.
     def scan_connection
       @scan_connection ||= build_connection(retry_settings: scan_retry_options)
     end
 
     # @api private
     # Faraday retries a status only when RetriableResponse is in the exception
-    # list. An empty method list makes retry_if decide each retry.
+    # list. A connect timeout is a ConnectionFailed error, so it is retried.
     def scan_retry_options
       retry_options.merge(
         interval: 1, interval_randomness: 0.2, max_interval: SCAN_RETRY_MAX_WAIT,
-        methods: [], retry_if: ->(_env, error) { !connect_timeout?(error) },
         exceptions: [Faraday::ConnectionFailed, Faraday::RetriableResponse],
         header_parser_block: method(:retry_wait_seconds)
       )
-    end
-
-    def connect_timeout?(error)
-      cause = error.wrapped_exception if error.is_a?(Faraday::ConnectionFailed)
-      cause.is_a?(Timeout::Error) || cause.is_a?(Errno::ETIMEDOUT)
     end
 
     # Accepts delay seconds or an HTTP date, as Retry-After allows both.

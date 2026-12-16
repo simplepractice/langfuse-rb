@@ -8,8 +8,9 @@ module Langfuse
     # @param limit [Integer] Maximum rows per page (1 to 1000)
     # @param cursor [String, nil] Starting cursor from a previous page. Nil or "" starts at the first page
     # @param max_items [Integer, nil] Total row budget, or nil for all matching rows
-    # @param timeout [Numeric, nil] Request timeout in seconds for each page, or nil for the client timeout.
-    #   A page request that times out is not sent again. A 429, 503 or 504 response is retried
+    # @param timeout [Numeric, nil] Read timeout in seconds for each page, or nil for the client timeout.
+    #   The connect timeout is always the client timeout. A page request that times out while
+    #   reading is not sent again. A connection failure or a 429, 503 or 504 response is retried
     #   up to twice, after the Retry-After delay (at most 60 seconds each)
     # @param filters [Hash] Other filters accepted by {#list_observations}
     # @yieldparam page [Hash] Complete response including the next cursor

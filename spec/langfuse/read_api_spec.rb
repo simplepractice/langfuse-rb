@@ -504,7 +504,7 @@ RSpec.describe Langfuse::ReadApi do
       expect(resumed.to_a.last["data"]).to eq([{ "id" => 4 }])
     end
 
-    it "sets the timeout per request and leaves the connections unchanged" do
+    it "sets the read timeout per request, keeps the client connect timeout and leaves the connections unchanged" do
       stub_page(cursor: nil, limit: 50, ids: [1])
       connections = [client.api_client.connection, client.api_client.send(:scan_connection)]
       original = connections.map { |connection| connection.options.timeout }
@@ -513,7 +513,7 @@ RSpec.describe Langfuse::ReadApi do
         allow(connection).to receive(:run_request).and_wrap_original do |method, *args, &block|
           method.call(*args) do |request|
             block.call(request)
-            timeouts << request.options.timeout
+            timeouts << [request.options.timeout, request.options.open_timeout]
           end
         end
       end
@@ -521,7 +521,9 @@ RSpec.describe Langfuse::ReadApi do
       client.each_observation_page(trace_id: "trace", fields: "core", timeout: 2.5).first
       client.each_observation_page(trace_id: "trace", fields: "core", timeout: nil).first
       client.list_observations(trace_id: "trace", fields: "core", limit: 50)
-      expect(timeouts).to eq([60, 2.5, client.config.timeout, client.config.timeout])
+      default = client.config.timeout
+      # A nil open timeout falls back to the request timeout in the adapter.
+      expect(timeouts).to eq([[60, default], [2.5, default], [default, nil], [default, nil]])
       expect(connections.map { |connection| connection.options.timeout }).to eq(original)
     end
 
@@ -539,17 +541,17 @@ RSpec.describe Langfuse::ReadApi do
       expect(timed_out).to have_been_made.times(6)
     end
 
-    it "sends a page once after a connect timeout and retries other connection failures" do
+    it "retries a scan page after a connect timeout and other connection failures" do
       waits = record_scan_waits
       scan = ->(trace_id) { client.each_observation_page(trace_id: trace_id).to_a }
-      attempts = { Net::OpenTimeout => 1, Errno::ETIMEDOUT => 1, Errno::ECONNREFUSED => 3, Errno::ECONNRESET => 3 }
+      attempts = { Net::OpenTimeout => 3, Errno::ECONNREFUSED => 3, Errno::ECONNRESET => 3, Net::ReadTimeout => 1 }
       attempts.each do |error, expected|
         stub = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: error.name))
                                                        .to_raise(error)
         expect { scan.call(error.name) }.to raise_error(Langfuse::ApiError, /HTTP request failed/)
         expect(stub).to have_been_made.times(expected)
       end
-      expect(waits.size).to eq(4)
+      expect(waits.size).to eq(6)
 
       plain = stub_request(:get, %r{/v2/observations}).with(query: { traceId: "plain" }).to_raise(Net::OpenTimeout)
       expect { client.list_observations(trace_id: "plain") }.to raise_error(Langfuse::ApiError)
