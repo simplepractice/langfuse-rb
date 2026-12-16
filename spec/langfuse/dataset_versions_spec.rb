@@ -119,21 +119,52 @@ RSpec.describe "Dataset versions and schemas" do
     expect(link).to have_been_requested.twice
   end
 
-  it "round-trips a client-less dataset through Marshal with a working items lock" do
-    timestamp = Time.iso8601(version)
-    [nil, timestamp].each do |selected|
-      original = Langfuse::DatasetClient.new(JSON.parse(dataset.to_json), version: selected)
-      original.items unless selected
+  describe "Marshal compatibility" do
+    def released_dump(name)
+      path = File.expand_path("../fixtures/marshal/#{name}_0_12_4.marshal", __dir__)
+      Marshal.load(File.binread(path)) # rubocop:disable Security/MarshalLoad
+    end
+
+    it "reads items from datasets that 0.12.4 serialized, with and without a populated cache" do
+      %w[populated unpopulated].each do |name|
+        restored = released_dump(name)
+        lists = Array.new(4) { Thread.new { restored.items } }.map(&:value)
+
+        expect(lists.map { |items| items.map(&:id) }).to all(eq(["row-1"]))
+        expect(lists).to all(equal(restored.items))
+        expect(restored.version).to be_nil
+        expect(restored.input_schema).to be_nil
+      end
+      expect(released_dump("empty").items).to eq([])
+    end
+
+    it "reads a dataset item that 0.12.4 serialized" do
+      item = released_dump("item")
+
+      expect(item).to have_attributes(id: "row-1", input: "original", version: nil, dataset_version: nil)
+      expect(item).to be_active
+    end
+
+    it "keeps the plain object layout so that 0.12.4 can read new dumps" do
+      original = Langfuse::DatasetClient.new(JSON.parse(dataset.to_json), version: Time.iso8601(version))
       restored = Marshal.load(Marshal.dump(original))
 
-      expect(restored.name).to eq("example")
-      expect(restored.input_schema).to eq("type" => "string")
-      expect(restored.version).to eq(selected)
-      expect(restored.version).to be_frozen if selected
-      expect(restored.instance_variable_get(:@items_mutex)).to be_a(Mutex)
+      expect(original).not_to respond_to(:marshal_dump)
+      expect(original.instance_variables.map { |name| original.instance_variable_get(name) })
+        .not_to include(a_kind_of(Mutex))
+      expect(restored).to have_attributes(name: "example", input_schema: { "type" => "string" },
+                                          version: Time.iso8601(version))
+      expect { restored.items }.to raise_error(ArgumentError, /client is required/)
     end
-    restored = Marshal.load(Marshal.dump(Langfuse::DatasetClient.new(JSON.parse(dataset.to_json))))
-    expect(Array.new(4) { Thread.new { restored.items.map(&:id) } }.map(&:value)).to all(eq(["latest"]))
+
+    it "keeps one item list when concurrent first calls each load the items" do
+      stub_request(:get, "#{api}/dataset-items").with(query: hash_including("datasetName" => "example"))
+                                                .to_return(body: { data: [{ id: "row" }] }.to_json, headers: headers)
+      fetched = Langfuse::DatasetClient.new({ "id" => "dataset", "name" => "example" }, client: client)
+      lists = Array.new(8) { Thread.new { fetched.items } }.map(&:value)
+
+      expect(lists).to all(equal(fetched.items))
+    end
   end
 
   describe "dataset_version with data" do

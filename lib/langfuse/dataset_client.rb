@@ -7,6 +7,13 @@ module Langfuse
   # against the dataset's items. Returned by {Client#get_dataset} and
   # {Client#create_dataset}.
   #
+  # Marshal: a dataset built without a client is plain data and can be marshalled.
+  # The layout is the plain object layout of 0.12.4, so dumps are readable in both
+  # directions; 0.12.4 ignores the version of a pinned dataset. A dataset that holds
+  # a client, such as one returned by {Client#get_dataset}, cannot be marshalled
+  # (TypeError, as in 0.12.4): the client holds the logger, locks and connections.
+  # The same applies to {DatasetItemClient}.
+  #
   # @example Fetching and iterating items
   #   dataset = client.get_dataset("qa-pairs")
   #   dataset.items.each { |item| puts item.input }
@@ -16,6 +23,9 @@ module Langfuse
   #
   class DatasetClient
     include TimestampParser
+
+    ITEMS_LOCK = Mutex.new
+    private_constant :ITEMS_LOCK
 
     # @return [String] Unique identifier for the dataset
     attr_reader :id
@@ -61,18 +71,20 @@ module Langfuse
       @input_schema = dataset_data["inputSchema"]
       @expected_output_schema = dataset_data["expectedOutputSchema"]
       @version = DatasetVersion.parse(version)
-      @items_mutex = Mutex.new
       @raw_items = dataset_data["items"] || []
       @client = client
     end
 
     # Lazily-parsed dataset items
     #
+    # Thread-safe: every caller receives the same array. Threads that make the
+    # first call at the same time can each send the item request; one result is kept.
+    #
     # @return [Array<DatasetItemClient>] Items belonging to this dataset
     # @raise [ArgumentError] if a version is selected without an API client
     # @raise [ApiError] if item retrieval fails
     def items
-      @items_mutex.synchronize { @items ||= load_items }
+      @items || store_items(load_items)
     end
 
     # Generate URL for viewing this dataset in Langfuse UI
@@ -118,29 +130,18 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
-    # Serialize every instance variable except the items lock.
-    #
-    # A Mutex cannot be marshalled. A dataset built without a client was plain
-    # data before the lock was added, so keep it storable in Marshal-backed caches.
-    #
-    # @api private
-    # @return [Hash{Symbol => Object}] instance state without the lock
-    def marshal_dump
-      (instance_variables - [:@items_mutex]).to_h { |name| [name, instance_variable_get(name)] }
-    end
-
-    # Restore marshalled state and create a new items lock.
-    #
-    # @api private
-    # @param state [Hash{Symbol => Object}] state from {#marshal_dump}
-    # @return [void]
-    def marshal_load(state)
-      state.each { |name, value| instance_variable_set(name, value) }
-      @version.freeze
-      @items_mutex = Mutex.new
-    end
-
     private
+
+    # Keep the first loaded list so that concurrent callers share one array.
+    # The lock is never held during a request. It is not an instance variable,
+    # so the object keeps the plain Marshal layout that 0.12.4 reads and writes.
+    # @api private
+    def store_items(loaded)
+      ITEMS_LOCK.synchronize do
+        @items = loaded if @items.nil?
+        @items
+      end
+    end
 
     # The metadata endpoint cannot pin embedded items. Only the item list accepts a version.
     # @api private
