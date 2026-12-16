@@ -683,7 +683,9 @@ module Langfuse
     #   :input/:expected_output or "input"/"expected_output"; also accepts DatasetItemClient
     #   objects, e.g. when called from {DatasetClient#run_experiment})
     # @param dataset_name [String, nil] Dataset name to fetch items from
-    # @param dataset_version [Time, String, nil] Item snapshot when using dataset_name
+    # @param dataset_version [Time, String, nil] Item snapshot to fetch when using dataset_name.
+    #   With data:, the version to record on dataset items that carry no snapshot of their own;
+    #   local rows are not versioned
     # @param task [Proc] Callable receiving a single argument (the item).
     #   The item is a {DatasetItemClient} (when using dataset_name:) or
     #   {ExperimentItem} (when using data:). Tracing is handled automatically;
@@ -694,6 +696,8 @@ module Langfuse
     # @param metadata [Hash, nil] Optional metadata
     # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
     # @raise [ArgumentError] for invalid experiment IDs or data arguments
+    # @raise [ArgumentError] for an invalid dataset_version, or one that differs from the
+    #   snapshot an item in data: was read from
     # @param run_name [String, nil] Explicit run name (defaults to "name - timestamp")
     # @return [ExperimentResult]
     # rubocop:disable Metrics/ParameterLists
@@ -703,7 +707,8 @@ module Langfuse
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
       ExperimentAttributes.validate_experiment_id!(experiment_id)
-      items = resolve_experiment_items(data, dataset_name, dataset_version)
+      snapshot = DatasetVersion.parse(dataset_version)
+      items = resolve_experiment_items(data, dataset_name, snapshot)
 
       ExperimentRunner.new(
         client: self,
@@ -715,7 +720,8 @@ module Langfuse
         metadata: metadata,
         description: description,
         run_name: run_name,
-        experiment_id: experiment_id
+        experiment_id: experiment_id,
+        dataset_version: snapshot
       ).execute
     end
     # rubocop:enable Metrics/ParameterLists
@@ -803,11 +809,24 @@ module Langfuse
       records
     end
 
-    def resolve_experiment_items(data, dataset_name, dataset_version)
-      raise ArgumentError, "dataset_version requires dataset_name" if data && !dataset_version.nil?
-      return data if data
+    def resolve_experiment_items(data, dataset_name, snapshot)
+      return list_dataset_items(dataset_name: dataset_name, version: snapshot) unless data
 
-      list_dataset_items(dataset_name: dataset_name, version: dataset_version)
+      data.each { |item| validate_item_snapshot!(item, snapshot) } if snapshot
+      data
+    end
+
+    # An item read from one snapshot must not be recorded under another. Items
+    # without a snapshot take the caller's version, as in the JavaScript SDK.
+    # @api private
+    def validate_item_snapshot!(item, snapshot)
+      return unless item.is_a?(DatasetItemClient) && item.dataset_version
+      return if DatasetVersion.format(item.dataset_version) == DatasetVersion.format(snapshot)
+
+      raise ArgumentError,
+            "dataset_version #{DatasetVersion.format(snapshot)} differs from the snapshot " \
+            "#{DatasetVersion.format(item.dataset_version)} that dataset item #{item.id} was read from. " \
+            "Omit dataset_version: to keep each item's own snapshot, or list the items again with that version."
     end
 
     def validate_fallback_usage!(fallback, type)

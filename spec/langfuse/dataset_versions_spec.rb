@@ -136,9 +136,48 @@ RSpec.describe "Dataset versions and schemas" do
     expect(Array.new(4) { Thread.new { restored.items.map(&:id) } }.map(&:value)).to all(eq(["latest"]))
   end
 
-  it "rejects a dataset version on local data" do
-    expect do
-      client.run_experiment(name: "local", data: [], task: :input.to_proc, dataset_version: version)
-    end.to raise_error(ArgumentError, /dataset_version/)
+  describe "dataset_version with data" do
+    let(:recorded) { [] }
+    let(:task) do
+      lambda do |item|
+        recorded << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.item.version"]
+        item.input
+      end
+    end
+
+    def dataset_item(dataset_version: nil)
+      row = { "id" => "row", "datasetId" => "dataset", "input" => "original" }
+      Langfuse::DatasetItemClient.new(row, client: client, dataset_version: dataset_version)
+    end
+
+    before do
+      stub_request(:get, "#{api}/projects").to_return(body: '{"data":[{"id":"project"}]}', headers: headers)
+    end
+
+    it "records the version on unpinned dataset items and leaves local rows unversioned" do
+      unpinned = dataset_item
+      client.run_experiment(name: "mixed", data: [unpinned, { input: "local" }], task: task,
+                            dataset_version: "2026-05-03T11:30:00.123456+02:00")
+
+      expect(recorded).to eq([version, nil])
+      expect(unpinned.dataset_version).to be_nil
+    end
+
+    it "accepts the snapshot the items were read from" do
+      pinned = dataset_item(dataset_version: Time.iso8601(version))
+      client.run_experiment(name: "same", data: [pinned], task: task, dataset_version: version)
+
+      expect(recorded).to eq([version])
+    end
+
+    it "rejects a version that differs from an item's snapshot, and invalid versions" do
+      pinned = dataset_item(dataset_version: Time.iso8601(version))
+      expect do
+        client.run_experiment(name: "other", data: [pinned], task: task, dataset_version: Time.iso8601(version) + 1)
+      end.to raise_error(ArgumentError, /differs from the snapshot .* dataset item row .*Omit dataset_version/)
+      expect { client.run_experiment(name: "bad", data: [], task: task, dataset_version: "2026-05-03") }
+        .to raise_error(ArgumentError, /version must be a Time/)
+      expect(recorded).to be_empty
+    end
   end
 end

@@ -21,10 +21,12 @@ module Langfuse
     # @param description [String, nil] run description for dataset run items
     # @param experiment_id [String, nil] Shared experiment ID for resumed runs
     # @param run_name [String, nil] explicit run name (defaults to "name - timestamp")
+    # @param dataset_version [Time, nil] version for dataset items that carry no snapshot
     # rubocop:disable Metrics/ParameterLists
     def initialize(client:, name:, items:, task:, evaluators: [], run_evaluators: [],
-                   metadata: nil, description: nil, run_name: nil, experiment_id: nil)
+                   metadata: nil, description: nil, run_name: nil, experiment_id: nil, dataset_version: nil)
       @client = client
+      @dataset_version = dataset_version
       @name = name
       @items = items.map { |item| normalize_item(item) }
       @task = task
@@ -174,7 +176,7 @@ module Langfuse
       ExperimentAttributes.root(
         description: @description,
         expected_output: item.expected_output,
-        dataset_version: item.is_a?(DatasetItemClient) ? item.dataset_version : nil,
+        dataset_version: item.is_a?(DatasetItemClient) ? item.dataset_version || @dataset_version : nil,
         mask: Langfuse.configuration.mask
       )
     end
