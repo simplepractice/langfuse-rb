@@ -69,6 +69,21 @@ RSpec.describe Langfuse::ExperimentRunner do
         expect(result.run_name).to eq("custom-run")
       end
 
+      it "falls back to the default run_name when given an empty string" do
+        result = described_class.new(
+          client: mock_client, name: "my-exp", items: items, task: ->(_) { "a" }, run_name: ""
+        ).execute
+
+        expect(result.run_name).to match(/\Amy-exp - \d{4}-\d{2}-\d{2}T/)
+      end
+
+      it "does not warn about identity for local data, even when the project lookup fails" do
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        described_class.new(client: mock_client, name: "my-exp", items: items, task: ->(_) { "a" }).execute
+
+        expect(logger).not_to have_received(:warn)
+      end
+
       it "passes description through to ExperimentResult" do
         runner = described_class.new(
           client: mock_client, name: "my-exp", items: items,
@@ -216,6 +231,19 @@ RSpec.describe Langfuse::ExperimentRunner do
         expect(result.experiment_id).to match(/\A[0-9a-f]{16}\z/)
         expect(ids).to eq([result.experiment_id, result.experiment_id])
         expect(result.experiment_url).to be_nil
+        expect(logger).to have_received(:warn).with(/project ID.*random experiment ID for run 'quality - /).once
+      end
+
+      it "stays quiet about identity when the lookup succeeds, an ID is supplied, or tracing is off" do
+        options = { client: mock_client, name: "quality", items: dataset_items, task: ->(_) { "ok" } }
+        described_class.new(**options).execute
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        described_class.new(**options, experiment_id: "shared").execute
+        disabled = Langfuse::Config.new.tap { |config| config.tracing_enabled = false }
+        allow(mock_client).to receive(:config).and_return(disabled)
+        described_class.new(**options).execute
+
+        expect(logger).not_to have_received(:warn)
       end
 
       it "returns every fallback ID so a failed secondary group can resume independently" do
@@ -250,6 +278,7 @@ RSpec.describe Langfuse::ExperimentRunner do
         ).execute
         expect(ids.uniq.size).to eq(2)
         expect(result.experiment_id).to eq(ids.first)
+        expect(logger).to have_received(:warn).with(/2 groups.*separate experiment.*dataset ds-1/).once
       end
 
       it "keeps local and unidentified rows separate from hosted items unless an ID is supplied" do
@@ -264,10 +293,12 @@ RSpec.describe Langfuse::ExperimentRunner do
         expect(ids[1]).to eq(result.experiment_id)
         expect(ids.first).to eq(ids.last)
         expect(ids.first).not_to eq(result.experiment_id)
+        expect(logger).to have_received(:warn).with(/2 groups.*run evaluator scores.*dataset ds-1/).once
 
         ids.clear
         described_class.new(**options, experiment_id: "shared").execute
         expect(ids).to eq(%w[shared shared shared])
+        expect(logger).to have_received(:warn).once
       end
 
       it "scores only rows that share the result identity, including all rows for an explicit ID" do
