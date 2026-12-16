@@ -315,11 +315,6 @@ module Langfuse
       cache_stale_ttl == :indefinite ? INDEFINITE_SECONDS : cache_stale_ttl
     end
 
-    # Set trace sampling rate.
-    #
-    # @param value [Numeric, String] Sampling rate from 0.0 to 1.0
-    # @raise [ConfigurationError] if value is non-numeric or outside 0.0..1.0
-    # @return [Float]
     # Maximum encoded bytes per default OTLP request before gzip.
     #
     # An invalid setting never disables the client or tracing. The first read
@@ -327,22 +322,32 @@ module Langfuse
     #
     # @return [Integer] the configured limit, or the 64 MiB default
     def otel_max_batch_size_bytes
-      @otel_max_batch_size_bytes_mutex.synchronize do
-        restore_default_otel_max_batch_size_bytes unless positive_integer?(@otel_max_batch_size_bytes)
-        @otel_max_batch_size_bytes
+      source = @otel_max_batch_size_bytes_mutex.synchronize do
+        return @otel_max_batch_size_bytes unless @invalid_byte_limit_source
+
+        pending = @invalid_byte_limit_source
+        @invalid_byte_limit_source = nil
+        pending
       end
+
+      # A logger or its formatter can read the configuration again.
+      warn_invalid_byte_limit(source)
+      DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
     end
 
     # @param value [Integer, nil] positive byte limit; nil selects the default.
     #   Any other value is replaced by the default with one warning when the limit is first read.
-    # @return [Object] the assigned value
+    # @return [void]
     def otel_max_batch_size_bytes=(value)
-      @otel_max_batch_size_bytes_mutex.synchronize do
-        @otel_max_batch_size_bytes_source = "otel_max_batch_size_bytes"
-        @otel_max_batch_size_bytes = value.nil? ? DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES : value
-      end
+      limit = value.nil? ? DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES : value
+      set_otel_byte_limit(limit, "otel_max_batch_size_bytes")
     end
 
+    # Set trace sampling rate.
+    #
+    # @param value [Numeric, String] Sampling rate from 0.0 to 1.0
+    # @raise [ConfigurationError] if value is non-numeric or outside 0.0..1.0
+    # @return [Float]
     def sample_rate=(value)
       @sample_rate = coerce_sample_rate(value)
     end
@@ -378,29 +383,29 @@ module Langfuse
       @job_queue = DEFAULT_JOB_QUEUE
     end
 
-    # Keep an invalid environment value as written so the warning can show it.
     # The warning waits for the first read, after the logger is configured.
     def initialize_otel_max_batch_size_bytes
       @otel_max_batch_size_bytes_mutex = Mutex.new
-      @otel_max_batch_size_bytes_source = "LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"
-      raw = env_value(@otel_max_batch_size_bytes_source)
-      parsed = Integer(raw, 10, exception: false) if raw
-      @otel_max_batch_size_bytes = positive_integer?(parsed) ? parsed : raw || DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
+      source = "LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES"
+      raw = env_value(source)
+      set_otel_byte_limit(raw ? Integer(raw, 10, exception: false) : DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES, source)
     end
 
-    def restore_default_otel_max_batch_size_bytes
-      invalid = @otel_max_batch_size_bytes.inspect[0, 100]
-      @otel_max_batch_size_bytes = DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
+    def set_otel_byte_limit(value, source)
+      valid = value.is_a?(Integer) && value.positive?
+      @otel_max_batch_size_bytes_mutex.synchronize do
+        @otel_max_batch_size_bytes = valid ? value : DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES
+        @invalid_byte_limit_source = valid ? nil : source
+      end
+    end
+
+    def warn_invalid_byte_limit(source)
       return unless logger.respond_to?(:warn)
 
       logger.warn(
-        "Langfuse ignored #{@otel_max_batch_size_bytes_source}=#{invalid}: expected a positive Integer. " \
+        "Langfuse ignored #{source} because it requires a positive Integer. " \
         "Using the default of #{DEFAULT_OTEL_MAX_BATCH_SIZE_BYTES} bytes."
       )
-    end
-
-    def positive_integer?(value)
-      value.is_a?(Integer) && value.positive?
     end
 
     def initialize_logger

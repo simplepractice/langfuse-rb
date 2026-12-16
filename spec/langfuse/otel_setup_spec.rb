@@ -165,7 +165,7 @@ RSpec.describe Langfuse::OtelSetup do
       described_class.setup(config)
 
       expect(described_class).to be_initialized
-      expect(logger).to have_received(:warn).with(/ignored otel_max_batch_size_bytes=0: expected a positive/).once
+      expect(logger).to have_received(:warn).with(/ignored otel_max_batch_size_bytes because/).once
     end
 
     it "leaves custom exporter batches untouched by the OTLP byte limit" do

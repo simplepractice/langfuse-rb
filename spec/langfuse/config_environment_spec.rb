@@ -90,7 +90,7 @@ RSpec.describe Langfuse::Config do
         expect { config.validate_tracing! }.not_to raise_error
         expect(config.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
         expect(logger).to have_received(:warn).once.with(
-          "Langfuse ignored LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES=#{raw.inspect}: expected a positive Integer. " \
+          "Langfuse ignored LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES because it requires a positive Integer. " \
           "Using the default of 67108864 bytes."
         )
       end
@@ -118,9 +118,22 @@ RSpec.describe Langfuse::Config do
         expect { config.validate_tracing! }.not_to raise_error
         expect(config.otel_max_batch_size_bytes).to eq(64 * 1024 * 1024)
         expect(logger).to have_received(:warn).once.with(
-          /\ALangfuse ignored otel_max_batch_size_bytes=#{Regexp.escape(invalid.inspect)}: expected a positive/
+          /\ALangfuse ignored otel_max_batch_size_bytes because it requires a positive Integer/
         )
       end
+    end
+
+    it "lets a formatter read the restored limit without exposing the rejected value" do
+      output = StringIO.new
+      logger = Logger.new(output)
+      config = byte_limit_config(logger)
+      logger.formatter = ->(_, _, _, message) { "#{config.otel_max_batch_size_bytes} #{message}\n" }
+      config.otel_max_batch_size_bytes = "private-value"
+
+      expect { Langfuse::Client.new(config) }.not_to raise_error
+      expect(output.string.lines.grep(/Langfuse ignored/).size).to eq(1)
+      expect(output.string).to include("67108864 Langfuse ignored otel_max_batch_size_bytes")
+      expect(output.string).not_to include("private-value")
     end
 
     it "treats a nil OTLP byte limit as the default without a warning" do
