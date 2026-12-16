@@ -682,9 +682,9 @@ module Langfuse
     # @param run_evaluators [Array<Proc>] Evaluators for this call's primary experiment results
     # @param metadata [Hash, nil] Optional metadata
     # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
-    # @raise [ArgumentError] for invalid experiment IDs or data arguments
-    # @param run_name [String, nil] Explicit run name (defaults to "name - timestamp")
+    # @param run_name [String, nil] Explicit run name (nil or "" defaults to "name - timestamp")
     # @return [ExperimentResult]
+    # @raise [ArgumentError] for invalid experiment IDs or data arguments
     # rubocop:disable Metrics/ParameterLists
     def run_experiment(name:, task:, data: nil, dataset_name: nil, description: nil,
                        evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil)

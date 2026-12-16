@@ -21,7 +21,7 @@ module Langfuse
     # @return [String, nil] primary experiment ID for run scores
     # @return [String, nil] experiment results URL
     # @return [String, nil] experiment ID for dataset-backed runs
-    # @return [String, nil] URL to the dataset run in Langfuse UI
+    # @return [String, nil] experiment results URL for dataset-backed runs (mirrors experiment_url)
     attr_reader :name, :run_name, :description, :item_results, :run_evaluations,
                 :experiment_id, :experiment_url, :dataset_run_id, :dataset_run_url
 
@@ -33,7 +33,7 @@ module Langfuse
     # @param experiment_id [String, nil] primary experiment ID for run scores
     # @param experiment_url [String, nil] experiment results URL
     # @param dataset_run_id [String, nil] experiment ID for dataset-backed runs
-    # @param dataset_run_url [String, nil] URL to the dataset run in Langfuse UI
+    # @param dataset_run_url [String, nil] experiment results URL for dataset-backed runs
     # rubocop:disable Metrics/ParameterLists
     def initialize(name:, item_results:, run_evaluations: [], run_name: nil, description: nil,
                    experiment_id: nil, experiment_url: nil, dataset_run_id: nil, dataset_run_url: nil)
