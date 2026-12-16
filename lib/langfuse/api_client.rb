@@ -352,12 +352,12 @@ module Langfuse
     # @param dataset_item_id [String] Dataset item ID (required)
     # @param run_name [String] Run name (required)
     # @param trace_id [String, nil] Trace ID to link
+    # @param dataset_version [Time, String, nil] Snapshot timestamp for this item
     # @param observation_id [String, nil] Observation ID to link
     # @param metadata [Hash, nil] Optional metadata
     # @param run_description [String, nil] Optional run description
-    # @param dataset_version [Time, String, nil] Snapshot timestamp for this item
-    # @raise [ArgumentError] for an invalid dataset version
     # @return [Hash] The created dataset run item data
+    # @raise [ArgumentError] for an invalid dataset version
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #

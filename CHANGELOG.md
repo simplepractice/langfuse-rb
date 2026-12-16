@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
+- Add `version:` to `get_dataset` and `list_dataset_items` to read dataset items as of a timestamp. Pass a `Time` or an RFC 3339 string with a timezone; every page uses the same UTC timestamp (#137).
+- Add `DatasetClient#version` for the selected snapshot, and `DatasetItemClient#version` (item revision) and `DatasetItemClient#dataset_version` (snapshot the item was read from) (#137).
+- Add `dataset_version:` to `run_experiment`. Each dataset item root records the snapshot in `langfuse.experiment.item.version`; with `data:`, the version applies to dataset items that carry no snapshot (#137).
+- Add `input_schema:` and `expected_output_schema:` to `create_dataset`, with `DatasetClient#input_schema` and `DatasetClient#expected_output_schema` readers (#137).
+- Add `dataset_version:` to `create_dataset_run_item`; `DatasetItemClient#link` and `#run` send the item's snapshot as `datasetVersion` (#137).
 
 ### Changed
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).

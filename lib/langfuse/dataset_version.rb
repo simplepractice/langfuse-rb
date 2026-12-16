@@ -4,6 +4,11 @@ require "time"
 
 module Langfuse
   # Normalize a dataset snapshot once so pagination and experiment attribution agree.
+  #
+  # Precision: {.parse} keeps the full precision of the given instant. {.format}
+  # truncates to microseconds for the wire. The server stores and compares
+  # versions at millisecond precision, so two instants in the same millisecond
+  # select the same snapshot, and a stored version reads back in milliseconds.
   # @api private
   module DatasetVersion
     INVALID_VERSION = "version must be a Time or RFC 3339 timestamp with timezone"

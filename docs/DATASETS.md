@@ -68,9 +68,23 @@ The metadata endpoint returns current schemas and descriptions. Only the item
 list can read historical data, so pinned datasets ignore any embedded latest items.
 Omit `version:` for the latest items.
 
+The SDK sends the version with microsecond precision. The server stores and
+compares versions at millisecond precision. Two timestamps in the same
+millisecond select the same snapshot, and a stored version reads back in
+milliseconds. `pinned.version` keeps the precision of the value you passed.
+
+The `item.version` recipe needs the versioned dataset write path. Langfuse Cloud
+and current servers use it. A self-hosted server that updates items in place
+keeps `item.version` at the first write, so it cannot select a later revision.
+
 Each experiment item root records the snapshot in `langfuse.experiment.item.version`.
 For a named experiment pass `dataset_name:` and `dataset_version:` together.
-When passing `data:`, use items from the pinned dataset or versioned list instead.
+Items from a pinned dataset or versioned list carry their snapshot, so pass them
+as `data:` without `dataset_version:`. With `data:`, `dataset_version:` records
+that version on dataset items that have no snapshot, such as items from an
+unpinned list or `get_dataset_item`. The SDK does not check that those items match
+the version. Local rows stay unversioned. The SDK raises `ArgumentError` when
+`dataset_version:` differs from the snapshot an item was read from.
 
 ## List and Delete
 
@@ -115,7 +129,9 @@ and attempting the link; a link failure can also raise. These helpers create run
 links but do not add v4 experiment attribution. Use `run_experiment` when the run
 must appear as a complete experiment in Langfuse. On deployments that still
 accept legacy run links, `link` and `run` pass the selected snapshot as
-`datasetVersion`. Unpinned links omit the field.
+`datasetVersion`. Unpinned links omit the field. Langfuse Cloud accepts the
+write but returns HTTP 410 for legacy run reads, so you cannot read this
+`datasetVersion` back there.
 
 ## Manage Runs
 
