@@ -20,7 +20,7 @@ module Langfuse
     # @param metadata [Hash, nil] metadata attached to each trace
     # @param description [String, nil] run description for dataset run items
     # @param experiment_id [String, nil] Shared experiment ID for resumed runs
-    # @param run_name [String, nil] explicit run name (defaults to "name - timestamp")
+    # @param run_name [String, nil] explicit run name (nil or "" defaults to "name - timestamp")
     # @param dataset_version [Time, nil] version for dataset items that carry no snapshot
     # rubocop:disable Metrics/ParameterLists
     def initialize(client:, name:, items:, task:, evaluators: [], run_evaluators: [],
@@ -34,7 +34,7 @@ module Langfuse
       @run_evaluators = run_evaluators
       @metadata = metadata || {}
       @description = description
-      @run_name = run_name || "#{name} - #{Time.now.utc.iso8601(6)}"
+      @run_name = run_name.nil? || run_name == "" ? "#{name} - #{Time.now.utc.iso8601(6)}" : run_name
       @logger = Langfuse.configuration.logger
       assign_experiment_ids(experiment_id)
     end
@@ -157,6 +157,24 @@ module Langfuse
         [dataset_id, shared_id || default_experiment_id(project_id, dataset_id).freeze]
       end
       @experiment_id = @experiment_ids.fetch(@primary_dataset_id)
+      warn_about_fallback_identity(provided_id, project_id)
+    end
+
+    # One warning per run, never per item: a silent random ID or a silent split
+    # would break the grouping that a repeated run name is expected to give.
+    # @api private
+    def warn_about_fallback_identity(provided_id, project_id)
+      return if provided_id
+
+      if @primary_dataset_id && project_id.nil? && @client.config.telemetry_enabled?
+        @logger.warn("Could not resolve the Langfuse project ID; using a random experiment ID for run " \
+                     "'#{@run_name}'. Runs with the same run name will not join the same experiment.")
+      end
+      return if @experiment_ids.size < 2
+
+      @logger.warn("Experiment data contains #{@experiment_ids.size} groups (hosted datasets and local rows). " \
+                   "Each group forms a separate experiment; the result and run evaluator scores use the " \
+                   "experiment of dataset #{@primary_dataset_id}.")
     end
 
     def default_experiment_id(project_id, dataset_id)

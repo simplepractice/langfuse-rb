@@ -129,9 +129,12 @@ and attempting the link; a link failure can also raise. These helpers create run
 links but do not add v4 experiment attribution. Use `run_experiment` when the run
 must appear as a complete experiment in Langfuse. On deployments that still
 accept legacy run links, `link` and `run` pass the selected snapshot as
-`datasetVersion`. Unpinned links omit the field. Langfuse Cloud accepts the
-write but returns HTTP 410 for legacy run reads, so you cannot read this
-`datasetVersion` back there.
+`datasetVersion`. Unpinned links omit the field.
+
+On Langfuse Cloud these legacy writes still succeed, but they cannot be read back.
+The run read endpoints are removed there (HTTP 410), and the linked runs do not
+appear in `list_experiments` or `list_experiment_items`. The `datasetVersion` of
+a link cannot be read back there either.
 
 ## Manage Runs
 
@@ -143,4 +146,11 @@ client.delete_dataset_run(dataset_name: "qa-eval", run_name: "qa-v2")
 
 Run reads return hashes with string keys; `get_dataset_run` includes linked run
 items. Deleting a missing run raises `Langfuse::NotFoundError`, unlike item deletion.
+
+Langfuse Cloud removed the legacy run read endpoints. `get_dataset_run` and
+`list_dataset_runs` raise `Langfuse::ApiError` with HTTP 410 there. They remain
+available on self-hosted servers that still serve the Langfuse v3 API, where they
+show only runs created with `item.link` or `item.run`. `run_experiment` does not
+create legacy runs. Read its results with `list_experiments` and
+`list_experiment_items`; see [Experiments](EXPERIMENTS.md#resume-and-read-results).
 See [API Reference](API_REFERENCE.md#datasets) for all parameters.
