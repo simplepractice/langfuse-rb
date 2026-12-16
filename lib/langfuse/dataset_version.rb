@@ -19,6 +19,7 @@ module Langfuse
 
       value = parse_timestamp(value) if value.is_a?(String)
       raise ArgumentError, INVALID_VERSION unless value.is_a?(Time)
+      raise ArgumentError, "dataset version cannot be in the future" if value > Time.now
 
       value.utc? && value.frozen? ? value : value.getutc.freeze
     end

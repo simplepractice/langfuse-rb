@@ -71,9 +71,9 @@ Omit `version:` for the latest items.
 The SDK sends the version with microsecond precision. The server truncates it to
 milliseconds; it does not round. Two timestamps in the same millisecond select
 the same snapshot, and a stored version reads back in milliseconds.
-`pinned.version` keeps the precision of the value you passed. Use a version that
-is not later than the present time. A later version returns the latest items now
-and can return different items after the next edit.
+`pinned.version` keeps the precision of the value you passed. A future timestamp
+can select different inputs after the next edit. The SDK raises `ArgumentError`
+before a request or task if the version is ahead of the client's clock.
 
 The `item.version` recipe needs the versioned dataset write path. Langfuse Cloud
 and current servers use it. A self-hosted server that updates items in place
@@ -89,7 +89,11 @@ when a dataset item has no snapshot, such as an item from an unpinned list or
 `get_dataset_item`, or when its snapshot is in a different millisecond. Read
 such items again with `list_dataset_items(version:)` or `get_dataset(version:)`.
 Local rows stay unversioned. This is stricter than the JavaScript SDK, which
-records `datasetVersion` on any dataset item without a check.
+records `datasetVersion` on any dataset item without a check. See
+[Architecture](ARCHITECTURE.md#invariants) for the rationale.
+
+Concurrent calls to `items` on a fetched dataset share one load across all pages.
+If the request fails, the next call retries the load.
 
 A `DatasetClient` or `DatasetItemClient` built without a client can be stored
 with `Marshal`, and objects stored by 0.12.4 still load. Objects that hold a

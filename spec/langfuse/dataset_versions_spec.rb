@@ -85,6 +85,22 @@ RSpec.describe "Dataset versions and schemas" do
     end
   end
 
+  it "accepts the current instant and rejects future snapshots before requests or tasks" do
+    now = Time.iso8601(version)
+    allow(Time).to receive(:now).and_return(now)
+    expect(Langfuse::DatasetVersion.parse(version)).to eq(now)
+
+    future = (now + 1).getlocal("+02:00").iso8601(6)
+    expect { client.get_dataset("example", version: future) }.to raise_error(ArgumentError, /future/)
+    expect { client.list_dataset_items(dataset_name: "example", version: now + 1) }
+      .to raise_error(ArgumentError, /future/)
+    expect do
+      client.run_experiment(name: "check", data: [{ input: "local" }], dataset_version: future,
+                            task: ->(_) { raise "unexpected task" })
+    end.to raise_error(ArgumentError, /future/)
+    expect(a_request(:any, /./)).not_to have_been_made
+  end
+
   it "records the pinned timestamp on experiment roots and leaves children unversioned" do
     stub_request(:get, "#{api}/v2/datasets/example").to_return(body: dataset.to_json, headers: headers)
     stub_request(:get, "#{api}/projects").to_return(body: '{"data":[{"id":"project"}]}', headers: headers)
@@ -157,13 +173,25 @@ RSpec.describe "Dataset versions and schemas" do
       expect { restored.items }.to raise_error(ArgumentError, /client is required/)
     end
 
-    it "keeps one item list when concurrent first calls each load the items" do
-      stub_request(:get, "#{api}/dataset-items").with(query: hash_including("datasetName" => "example"))
-                                                .to_return(body: { data: [{ id: "row" }] }.to_json, headers: headers)
-      fetched = Langfuse::DatasetClient.new({ "id" => "dataset", "name" => "example" }, client: client)
-      lists = Array.new(8) { Thread.new { fetched.items } }.map(&:value)
+    it "loads each page once across concurrent calls on the same dataset" do
+      pages = (1..2).map { |page| stub_items(page: page, pages: 2) }
+      fetched = Langfuse::DatasetClient.new(dataset.transform_keys(&:to_s), client: client, version: version)
+      start = Queue.new
+      readers = Array.new(8) { Thread.new { start.pop && fetched.items } }
+      readers.size.times { start << true }
+      lists = readers.map(&:value)
 
+      expect(pages).to all(have_been_requested.once)
       expect(lists).to all(equal(fetched.items))
+    end
+
+    it "releases the item lock after a failed request" do
+      fetched = Langfuse::DatasetClient.new(dataset.transform_keys(&:to_s), client: client, version: version)
+      stub_request(:get, %r{/dataset-items}).to_return(status: 400, body: "{}")
+      expect { fetched.items }.to raise_error(Langfuse::ApiError)
+
+      stub_items(page: 1, pages: 1)
+      expect(fetched.items.map(&:id)).to eq(["row-1"])
     end
   end
 

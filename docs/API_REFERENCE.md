@@ -287,7 +287,8 @@ client.list_dataset_runs(dataset_name:, page: nil, limit: nil)
 client.delete_dataset_run(dataset_name:, run_name:)
 ```
 
-Use a `Time` or RFC 3339 timestamp with timezone for `version:`. The snapshot applies
+Use a `Time` or RFC 3339 timestamp with timezone for `version:`. A future
+`version:` or `dataset_version:` raises `ArgumentError`. The snapshot applies
 to item pages. Dataset metadata and direct `get_dataset_item` reads remain current.
 For named experiments, pass `dataset_version:` to select the same snapshot. With
 `data:`, `dataset_version:` only checks the items: a dataset item that was read

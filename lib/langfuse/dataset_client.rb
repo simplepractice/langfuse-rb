@@ -24,8 +24,8 @@ module Langfuse
   class DatasetClient
     include TimestampParser
 
-    ITEMS_LOCK = Mutex.new
-    private_constant :ITEMS_LOCK
+    DETACHED_ITEMS_LOCK = Mutex.new
+    private_constant :DETACHED_ITEMS_LOCK
 
     # @return [String] Unique identifier for the dataset
     attr_reader :id
@@ -59,7 +59,7 @@ module Langfuse
     # @param dataset_data [Hash] Raw dataset data from the API (string keys)
     # @param version [Time, nil] Selected item snapshot
     # @param client [Client, nil] Langfuse client for API operations
-    # @raise [ArgumentError] if dataset_data is not a Hash or missing required fields
+    # @raise [ArgumentError] if dataset_data is invalid or the version is invalid or in the future
     def initialize(dataset_data, client: nil, version: nil)
       validate_dataset_data!(dataset_data)
       @id = dataset_data["id"]
@@ -73,17 +73,19 @@ module Langfuse
       @version = DatasetVersion.parse(version)
       @raw_items = dataset_data["items"] || []
       @client = client
+      @items_mutex = Mutex.new if client
     end
 
     # Lazily-parsed dataset items
     #
-    # Thread-safe: every caller receives the same array. Threads that make the
-    # first call at the same time can each send the item request; one result is kept.
+    # Concurrent callers share one load and the same array. A failed load can be retried.
     #
     # @return [Array<DatasetItemClient>] Items belonging to this dataset
     # @raise [ArgumentError] if a version is selected without an API client
     # @raise [ApiError] if item retrieval fails
     def items
+      return @items_mutex.synchronize { @items ||= load_items } if @items_mutex
+
       @items || store_items(load_items)
     end
 
@@ -132,12 +134,11 @@ module Langfuse
 
     private
 
-    # Keep the first loaded list so that concurrent callers share one array.
-    # The lock is never held during a request. It is not an instance variable,
-    # so the object keeps the plain Marshal layout that 0.12.4 reads and writes.
+    # Detached datasets have no per-instance lock so their plain Marshal layout
+    # stays compatible with 0.12.4. This shared lock only publishes the array.
     # @api private
     def store_items(loaded)
-      ITEMS_LOCK.synchronize do
+      DETACHED_ITEMS_LOCK.synchronize do
         @items = loaded if @items.nil?
         @items
       end

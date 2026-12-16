@@ -357,7 +357,7 @@ module Langfuse
     # @param metadata [Hash, nil] Optional metadata
     # @param run_description [String, nil] Optional run description
     # @return [Hash] The created dataset run item data
-    # @raise [ArgumentError] for an invalid dataset version
+    # @raise [ArgumentError] for an invalid or future dataset version
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
@@ -621,7 +621,7 @@ module Langfuse
     # @param source_trace_id [String, nil] Filter by source trace ID
     # @param source_observation_id [String, nil] Filter by source observation ID
     # @param version [Time, String, nil] Timestamp of the item snapshot
-    # @raise [ArgumentError] for an invalid version
+    # @raise [ArgumentError] for an invalid or future version
     # @return [Array<Hash>] Array of dataset item hashes
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors

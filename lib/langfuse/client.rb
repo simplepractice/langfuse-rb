@@ -534,7 +534,7 @@ module Langfuse
     #
     # @param name [String] Dataset name (supports folder paths like "evaluation/qa-dataset")
     # @param version [Time, String, nil] Item snapshot as a Time or RFC 3339 timestamp with timezone
-    # @raise [ArgumentError] for an invalid version
+    # @raise [ArgumentError] for an invalid or future version
     # @return [DatasetClient] The dataset client
     # @raise [NotFoundError] if the dataset is not found
     # @raise [UnauthorizedError] if authentication fails
@@ -606,7 +606,7 @@ module Langfuse
     # @param source_trace_id [String, nil] Filter by source trace ID
     # @param source_observation_id [String, nil] Filter by source observation ID
     # @param version [Time, String, nil] Item snapshot as a Time or RFC 3339 timestamp with timezone
-    # @raise [ArgumentError] for an invalid version
+    # @raise [ArgumentError] for an invalid or future version
     # @return [Array<DatasetItemClient>] Array of dataset item clients
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
@@ -698,7 +698,7 @@ module Langfuse
     # @param run_name [String, nil] Explicit run name (nil or "" defaults to "name - timestamp")
     # @return [ExperimentResult]
     # @raise [ArgumentError] for invalid experiment IDs or data arguments
-    # @raise [ArgumentError] for an invalid dataset_version, or when a dataset item in data:
+    # @raise [ArgumentError] for an invalid or future dataset_version, or when a dataset item in data:
     #   was read without a snapshot or at a different snapshot
     # rubocop:disable Metrics/ParameterLists
     def run_experiment(name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
