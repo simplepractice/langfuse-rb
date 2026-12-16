@@ -50,8 +50,11 @@ module Langfuse
     # @return [Integer] OTLP result code. A local size drop is a filter, not a transport failure.
     # @raise [StandardError] if the underlying exporter raises
     def export(span_data, timeout: nil)
+      oversized = []
       deadline = monotonic_time + (timeout || @timeout)
-      export_if_fits(span_data, deadline) || export_split(span_data, deadline)
+      export_if_fits(span_data, deadline, oversized) || export_split(span_data, deadline, oversized)
+    ensure
+      warn_oversized(oversized)
     end
 
     # Check the private upstream encoder, transport, and state used by #export.
@@ -89,25 +92,25 @@ module Langfuse
     # Return nil only for a batch that needs splitting. Keep the large encoded
     # request out of scope while building smaller payloads.
     # @api private
-    def export_if_fits(spans, deadline)
+    def export_if_fits(spans, deadline, oversized)
       bytes = encode_before_deadline(spans, deadline)
       return FAILURE unless bytes
       return deliver(bytes, spans.size, deadline) if bytes.bytesize <= @max_bytes
 
-      drop_oversized(bytes.bytesize) if spans.one?
+      drop_oversized(bytes.bytesize, oversized) if spans.one?
     end
 
     # ExportTraceServiceRequest contains only repeated resource_spans. Protobuf
     # concatenation appends these entries without changing span order, so a
     # large outlier is serialized just once more after the initial size check.
     # @api private
-    def export_split(spans, deadline)
+    def export_split(spans, deadline, oversized)
       payload = "".b
       count = 0
       spans.each do |span|
         bytes = encode_before_deadline([span], deadline)
         return FAILURE unless bytes
-        next drop_oversized(bytes.bytesize) if bytes.bytesize > @max_bytes
+        next drop_oversized(bytes.bytesize, oversized) if bytes.bytesize > @max_bytes
 
         if payload.bytesize + bytes.bytesize > @max_bytes
           result = deliver(payload, count, deadline)
@@ -138,10 +141,22 @@ module Langfuse
       result
     end
 
-    def drop_oversized(size)
+    def drop_oversized(size, oversized)
       @metrics_reporter.add_to_counter("langfuse.otlp_exporter.oversized_spans", increment: 1)
-      @logger.warn("Langfuse skipped one oversized OTLP span (#{size} bytes, limit #{@max_bytes} bytes)")
+      oversized << size
       SUCCESS
+    end
+
+    # One line per export call, however many spans it dropped. Sizes only:
+    # span names and payloads can hold the data that masking removes.
+    # @api private
+    def warn_oversized(sizes)
+      return if sizes.empty?
+
+      @logger.warn(
+        "Langfuse skipped #{sizes.size} oversized OTLP span(s) " \
+        "(largest #{sizes.max} bytes, limit #{@max_bytes} bytes)"
+      )
     end
 
     # A timed-out processor shutdown can close the transport while encoding

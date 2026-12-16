@@ -55,6 +55,31 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
     expect(logger).not_to have_received(:warn).with(/private-name|sensitive/)
   end
 
+  it "logs one size summary per export while counting every oversized span" do
+    reporter = class_spy(OpenTelemetry::SDK::Trace::Export::MetricsReporter)
+    batch = [span("private-a", "a" * 3000), span("kept"), span("private-b", "b" * 9000), span("private-c", "c" * 5000)]
+    largest = encoded_size([batch[2]])
+
+    expect(exporter(2000, metrics_reporter: reporter).export(batch)).to eq(OpenTelemetry::SDK::Trace::Export::SUCCESS)
+
+    expect(bodies.size).to eq(1)
+    expect(logger).to have_received(:warn).once
+    expect(logger).to have_received(:warn)
+      .with("Langfuse skipped 3 oversized OTLP span(s) (largest #{largest} bytes, limit 2000 bytes)")
+    expect(reporter).to have_received(:add_to_counter)
+      .with("langfuse.otlp_exporter.oversized_spans", increment: 1).exactly(3).times
+  end
+
+  it "still reports oversized spans when a later request fails" do
+    limited = exporter(2000)
+    allow(limited).to receive(:send_bytes).and_return(OpenTelemetry::SDK::Trace::Export::FAILURE)
+
+    result = limited.export([span("large", "x" * 5000), span("first"), span("second")])
+
+    expect(result).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
+    expect(logger).to have_received(:warn).with(/skipped 1 oversized OTLP span/).once
+  end
+
   it "encodes a large outlier at most twice and packs the surviving spans in order" do
     limited = exporter(4000)
     keep = Array.new(16) { |i| span("row-#{i}", "雪" * 20) }
