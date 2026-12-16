@@ -148,6 +148,23 @@ RSpec.describe Langfuse::DatasetClient do
         expect(mock_client).to have_received(:list_dataset_items).with(dataset_name: "evaluation-qa")
       end
 
+      it "uses a fresh item lock in a forked child and keeps cached rows" do
+        skip "fork is not available" unless Process.respond_to?(:fork)
+
+        allow(mock_client).to receive(:list_dataset_items).and_return(fetched_items)
+        dataset = described_class.new(dataset_data, client: mock_client)
+        items = dataset.items
+        lock = dataset.instance_variable_get(:@items_mutex)
+        _pid, status, state = capture_forked_state do
+          child_lock = dataset.instance_variable_get(:@items_mutex)
+          { fresh_lock: !child_lock.equal?(lock), cached: dataset.items.equal?(items) }
+        end
+
+        expect(status).to be_success
+        expect(state).to eq(fresh_lock: true, cached: true)
+        expect(dataset.instance_variable_get(:@items_mutex)).to equal(lock)
+      end
+
       it "memoizes the fetched items" do
         allow(mock_client).to receive(:list_dataset_items).and_return(fetched_items)
         client = described_class.new(dataset_data, client: mock_client)

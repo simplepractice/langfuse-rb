@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "fork_safety"
+
 module Langfuse
   # Client wrapper for a Langfuse dataset
   #
@@ -73,7 +75,10 @@ module Langfuse
       @version = DatasetVersion.for_wrapper(version, client: client)
       @raw_items = dataset_data["items"] || []
       @client = client
-      @items_mutex = Mutex.new if client
+      return unless client
+
+      @items_mutex = Mutex.new
+      ForkSafety.register(self)
     end
 
     # Lazily-parsed dataset items
@@ -133,6 +138,12 @@ module Langfuse
     # rubocop:enable Metrics/ParameterLists
 
     private
+
+    # Keep cached items, but never wait on a fetch started in the parent.
+    # @api private
+    def reset_after_fork
+      @items_mutex = Mutex.new
+    end
 
     # Detached datasets have no per-instance lock so their plain Marshal layout
     # stays compatible with 0.12.4. This shared lock only publishes the array.
