@@ -52,7 +52,10 @@ response, is sent again up to two times. Before a retry the SDK waits for the
 `Retry-After` value, at most 60 seconds for each wait, or 1 and then 2 seconds
 without that header. If the last attempt also fails, the scan raises
 `Langfuse::ApiError`; resume from the cursor of the last page you processed.
-`list_observations` follows the same rules when you pass `timeout:`.
+`list_observations` uses these scan rules only with a numeric `timeout:`.
+Omitting it or passing `nil` keeps ordinary read retries. The SDK retries read
+timeouts up to twice and returns HTTP errors immediately.
+`each_observation_page(timeout: nil)` keeps scan retries with the client timeout.
 
 If the server repeats the requested cursor, the SDK raises `Langfuse::ApiError`
 before yielding that page.

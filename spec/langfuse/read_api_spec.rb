@@ -538,7 +538,8 @@ RSpec.describe Langfuse::ReadApi do
       expect(timed_out).to have_been_made.times(3)
 
       expect { client.list_observations(trace_id: "slow") }.to raise_error(Langfuse::ApiError)
-      expect(timed_out).to have_been_made.times(6)
+      expect { client.list_observations(trace_id: "slow", timeout: nil) }.to raise_error(Langfuse::ApiError)
+      expect(timed_out).to have_been_made.times(9)
     end
 
     it "retries a scan page after a connect timeout and other connection failures" do
@@ -607,8 +608,9 @@ RSpec.describe Langfuse::ReadApi do
       busy = stub_request(:get, %r{/api/public/(v2/observations|v3/scores)})
              .to_return(status: 429, body: "{}", headers: { "Retry-After" => "1" })
       expect { client.list_observations(trace_id: "busy") }.to raise_error(Langfuse::ApiError, /429/)
+      expect { client.list_observations(trace_id: "busy", timeout: nil) }.to raise_error(Langfuse::ApiError, /429/)
       expect { client.list_scores(limit: 1) }.to raise_error(Langfuse::ApiError, /429/)
-      expect(busy).to have_been_made.twice
+      expect(busy).to have_been_made.times(3)
       expect(waits).to be_empty
     end
 
