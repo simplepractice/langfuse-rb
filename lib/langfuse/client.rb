@@ -543,7 +543,7 @@ module Langfuse
     # @example
     #   dataset = client.get_dataset("my-dataset")
     def get_dataset(name, version: nil)
-      snapshot = DatasetVersion.parse(version)
+      snapshot = DatasetVersion.select(version)
       DatasetClient.new(api_client.get_dataset(name), client: self, version: snapshot)
     end
 
@@ -615,7 +615,7 @@ module Langfuse
     #   items = client.list_dataset_items(dataset_name: "my-dataset", limit: 50)
     def list_dataset_items(dataset_name:, page: nil, limit: nil,
                            source_trace_id: nil, source_observation_id: nil, version: nil)
-      snapshot = DatasetVersion.parse(version)
+      snapshot = DatasetVersion.select(version)
       filters = { dataset_name: dataset_name, version: snapshot, source_trace_id: source_trace_id,
                   source_observation_id: source_observation_id }
 
@@ -707,7 +707,7 @@ module Langfuse
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
       ExperimentAttributes.validate_experiment_id!(experiment_id)
-      snapshot = DatasetVersion.parse(dataset_version)
+      snapshot = DatasetVersion.select(dataset_version)
       items = resolve_experiment_items(data, dataset_name, snapshot)
 
       ExperimentRunner.new(

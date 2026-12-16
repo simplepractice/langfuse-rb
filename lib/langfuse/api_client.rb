@@ -366,8 +366,9 @@ module Langfuse
     # rubocop:disable Metrics/ParameterLists
     def create_dataset_run_item(dataset_item_id:, run_name:, trace_id: nil, dataset_version: nil,
                                 observation_id: nil, metadata: nil, run_description: nil)
+      snapshot = DatasetVersion.select(dataset_version)
       payload = {
-        datasetItemId: dataset_item_id, runName: run_name, datasetVersion: DatasetVersion.format(dataset_version),
+        datasetItemId: dataset_item_id, runName: run_name, datasetVersion: DatasetVersion.format(snapshot),
         traceId: trace_id, observationId: observation_id,
         metadata: metadata, runDescription: run_description
       }.compact
@@ -628,8 +629,8 @@ module Langfuse
     #
     # @example
     #   items = api_client.list_dataset_items(dataset_name: "my-dataset", limit: 50)
-    def list_dataset_items(**)
-      list_dataset_items_paginated(**)["data"] || []
+    def list_dataset_items(version: nil, **)
+      list_dataset_items_paginated(version: DatasetVersion.select(version), **)["data"] || []
     end
 
     # Full paginated response including "meta" for internal pagination use

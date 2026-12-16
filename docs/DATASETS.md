@@ -74,6 +74,9 @@ the same snapshot, and a stored version reads back in milliseconds.
 `pinned.version` keeps the precision of the value you passed. A future timestamp
 can select different inputs after the next edit. The SDK raises `ArgumentError`
 before a request or task if the version is ahead of the client's clock.
+Keep the client clock synchronized with the server. If the server returns a
+revision ahead of the local clock, wait until the client reaches that instant.
+Once a read starts, each page uses the accepted version even if the clock changes.
 
 The `item.version` recipe needs the versioned dataset write path. Langfuse Cloud
 and current servers use it. A self-hosted server that updates items in place

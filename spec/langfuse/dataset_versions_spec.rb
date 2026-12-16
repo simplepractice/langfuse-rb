@@ -88,7 +88,7 @@ RSpec.describe "Dataset versions and schemas" do
   it "accepts the current instant and rejects future snapshots before requests or tasks" do
     now = Time.iso8601(version)
     allow(Time).to receive(:now).and_return(now)
-    expect(Langfuse::DatasetVersion.parse(version)).to eq(now)
+    expect(Langfuse::DatasetVersion.select(version)).to eq(now)
 
     future = (now + 1).getlocal("+02:00").iso8601(6)
     expect { client.get_dataset("example", version: future) }.to raise_error(ArgumentError, /future/)
@@ -99,6 +99,20 @@ RSpec.describe "Dataset versions and schemas" do
                             task: ->(_) { raise "unexpected task" })
     end.to raise_error(ArgumentError, /future/)
     expect(a_request(:any, /./)).not_to have_been_made
+  end
+
+  it "keeps an accepted version when the clock moves backwards between pages" do
+    now = Time.iso8601(version)
+    allow(Time).to receive(:now) { now }
+    (1..2).each { |page| stub_items(page: page, pages: 2) }
+    allow(client.api_client).to receive(:list_dataset_items_paginated).and_wrap_original do |method, **options|
+      method.call(**options).tap { now -= 60 }
+    end
+
+    items = client.list_dataset_items(dataset_name: "example", version: version)
+    expect(items.map(&:id)).to eq(%w[row-1 row-2])
+    expect(items.map { |item| Langfuse::DatasetVersion.format(item.dataset_version) }).to eq([version, version])
+    expect { client.get_dataset("example", version: version) }.to raise_error(ArgumentError, /future/)
   end
 
   it "records the pinned timestamp on experiment roots and leaves children unversioned" do

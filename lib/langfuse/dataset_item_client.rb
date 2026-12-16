@@ -59,7 +59,7 @@ module Langfuse
     # @param item_data [Hash] Raw item data from the API (string keys)
     # @param dataset_version [Time, nil] Selected dataset snapshot
     # @param client [Client, nil] Langfuse client for API operations
-    # @raise [ArgumentError] if item_data is invalid or the snapshot is invalid or in the future
+    # @raise [ArgumentError] if item_data or the snapshot is invalid
     def initialize(item_data, client: nil, dataset_version: nil)
       validate_item_data!(item_data)
       @id = item_data["id"]

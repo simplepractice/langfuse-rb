@@ -14,12 +14,22 @@ module Langfuse
     INVALID_VERSION = "version must be a Time or RFC 3339 timestamp with timezone"
     private_constant :INVALID_VERSION
 
+    # Only a new snapshot selection depends on the local clock. Rechecking it
+    # while reading pages or recording spans can invalidate an accepted version
+    # if the clock moves backwards.
+    # @api private
+    def self.select(value)
+      snapshot = parse(value)
+      raise ArgumentError, "dataset version cannot be in the future" if snapshot && snapshot > Time.now
+
+      snapshot
+    end
+
     def self.parse(value)
       return nil if value.nil?
 
       value = parse_timestamp(value) if value.is_a?(String)
       raise ArgumentError, INVALID_VERSION unless value.is_a?(Time)
-      raise ArgumentError, "dataset version cannot be in the future" if value > Time.now
 
       value.utc? && value.frozen? ? value : value.getutc.freeze
     end
