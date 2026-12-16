@@ -133,7 +133,8 @@ end
 re-raising a task exception. Link failures can also raise.
 
 Both helpers send `datasetVersion` only for pinned items. For manual links,
-pass `dataset_version:` to `create_dataset_run_item`.
+pass `dataset_version:` to `create_dataset_run_item`. Cloud accepts the field
+but does not expose the stored version for legacy links.
 
 ## Manage Runs
 
