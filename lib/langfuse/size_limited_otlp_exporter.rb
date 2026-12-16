@@ -8,6 +8,32 @@ module Langfuse
   #
   # @api private
   class SizeLimitedOtlpExporter < OpenTelemetry::Exporter::OTLP::Exporter
+    # Upstream instance state that the size checks read. None of it is public API.
+    UPSTREAM_STATE = %i[@timeout @shutdown @metrics_reporter].freeze
+    private_constant :UPSTREAM_STATE
+
+    # Build the size-limited exporter, or the plain upstream exporter when the
+    # installed opentelemetry-exporter-otlp no longer has the private encoder
+    # and transport that the size checks reuse. An unlimited export loses less
+    # than an exporter that fails every batch. Keywords other than +max_bytes+
+    # and +logger+ are upstream OTLP exporter options.
+    #
+    # @param max_bytes [Integer] Maximum uncompressed protobuf request size
+    # @param logger [Logger] Destination for size diagnostics
+    # @return [SizeLimitedOtlpExporter, OpenTelemetry::Exporter::OTLP::Exporter]
+    # @raise [ArgumentError] for invalid OTLP options
+    def self.build(max_bytes:, logger:, **)
+      exporter = new(max_bytes: max_bytes, logger: logger, **)
+      return exporter if exporter.upstream_compatible?
+
+      logger.warn(
+        "Langfuse cannot limit OTLP request size with opentelemetry-exporter-otlp " \
+        "#{OpenTelemetry::Exporter::OTLP::VERSION}: its encoder or transport changed. " \
+        "Exporting without otel_max_batch_size_bytes."
+      )
+      OpenTelemetry::Exporter::OTLP::Exporter.new(**)
+    end
+
     # @param max_bytes [Integer] Maximum uncompressed protobuf request size
     # @param logger [Logger] Destination for size diagnostics
     # @param options [Hash] OTLP exporter options
@@ -28,7 +54,37 @@ module Langfuse
       export_if_fits(span_data, deadline) || export_split(span_data, deadline)
     end
 
+    # Check the private upstream encoder, transport, and state used by #export.
+    #
+    # @return [Boolean] true when this exporter can measure and send its own requests
+    def upstream_compatible?
+      accepts?(:encode) && accepts?(:send_bytes, keyword: :timeout) &&
+        UPSTREAM_STATE.all? { |name| instance_variable_defined?(name) } &&
+        @timeout.is_a?(Numeric) && @metrics_reporter.respond_to?(:add_to_counter)
+    end
+
     private
+
+    # True when the method takes one positional argument plus, at most, the
+    # named keyword. Signatures widened by a prepended patch still pass.
+    # @api private
+    def accepts?(name, keyword: nil)
+      return false unless respond_to?(name, true)
+
+      kinds = method(name).parameters.group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
+      one_positional?(kinds) && only_keyword?(kinds, keyword)
+    end
+
+    def one_positional?(kinds)
+      required = kinds.fetch(:req, []).size
+      required <= 1 && (required + kinds.fetch(:opt, []).size >= 1 || kinds.key?(:rest))
+    end
+
+    def only_keyword?(kinds, keyword)
+      return false unless (kinds.fetch(:keyreq, []) - [keyword]).empty?
+
+      keyword.nil? || kinds.key?(:keyrest) || kinds.values_at(:key, :keyreq).flatten.include?(keyword)
+    end
 
     # Return nil only for a batch that needs splitting. Keep the large encoded
     # request out of scope while building smaller payloads.

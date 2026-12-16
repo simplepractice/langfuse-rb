@@ -270,7 +270,7 @@ RSpec.describe Langfuse::OtelSetup do
       }
 
       allow(described_class).to receive(:build_exporter).and_call_original
-      expect(Langfuse::SizeLimitedOtlpExporter).to receive(:new).with(
+      expect(Langfuse::SizeLimitedOtlpExporter).to receive(:build).with(
         max_bytes: 64 * 1024 * 1024,
         logger: config.logger,
         endpoint: "https://api.langfuse.test/api/public/otel/v1/traces",
@@ -287,7 +287,7 @@ RSpec.describe Langfuse::OtelSetup do
       config.metrics_reporter = metrics_reporter
 
       allow(described_class).to receive(:build_exporter).and_call_original
-      expect(Langfuse::SizeLimitedOtlpExporter).to receive(:new)
+      expect(Langfuse::SizeLimitedOtlpExporter).to receive(:build)
         .with(hash_including(metrics_reporter: instance_of(Langfuse::ResilientMetricsReporter)))
         .and_return(exporter)
 
@@ -331,6 +331,29 @@ RSpec.describe Langfuse::OtelSetup do
       expect(metrics_reporter).to have_received(:add_to_counter).with(
         "langfuse.otlp_exporter.sent_spans", increment: 1, labels: {}
       ).once
+      expect(metrics_reporter).to have_received(:add_to_counter).with(
+        "otel.bsp.exported_spans", increment: 2, labels: {}
+      ).once
+    end
+
+    it "exports without the byte limit and warns once when the upstream private API changed" do
+      config.otel_max_batch_size_bytes = 1
+      allow(Langfuse::SizeLimitedOtlpExporter).to receive(:new).and_wrap_original do |original, **options|
+        original.call(**options).tap { |limited| allow(limited).to receive(:upstream_compatible?).and_return(false) }
+      end
+      bodies = []
+      stub_request(:post, "https://api.langfuse.test/api/public/otel/v1/traces").to_return do |request|
+        bodies << Zlib.gunzip(request.body)
+        { status: 200, body: "" }
+      end
+      tracer = described_class.setup(config).tracer(Langfuse::LANGFUSE_TRACER_NAME)
+      tracer.start_span("first").finish
+      tracer.start_span("second").finish
+      described_class.shutdown(timeout: 5)
+
+      expect(bodies.size).to eq(1)
+      expect(bodies.first).to include("first", "second")
+      expect(logger).to have_received(:warn).with(/cannot limit OTLP request size/).once
       expect(metrics_reporter).to have_received(:add_to_counter).with(
         "otel.bsp.exported_spans", increment: 2, labels: {}
       ).once

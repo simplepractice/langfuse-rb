@@ -131,4 +131,52 @@ RSpec.describe Langfuse::SizeLimitedOtlpExporter do
     expect(limited.export([span("late")])).to eq(OpenTelemetry::SDK::Trace::Export::FAILURE)
     expect(bodies).to be_empty
   end
+
+  describe ".build" do
+    let(:options) { { max_bytes: 1, logger: logger, endpoint: endpoint, compression: "gzip" } }
+
+    # Simulate an opentelemetry-exporter-otlp release that changed its private API.
+    upstream_changes = {
+      "the encoder is gone" => proc { undef_method :encode },
+      "the transport is gone" => proc { undef_method :send_bytes },
+      "the encoder takes other arguments" => proc { define_method(:encode) { |spans, resource| [spans, resource] } },
+      "the transport takes no timeout" => proc { define_method(:send_bytes) { |bytes| bytes } },
+      "the transport requires another keyword" => proc do
+        define_method(:send_bytes) { |bytes, timeout:, retries:| [bytes, timeout, retries] }
+      end,
+      "the timeout state is gone" => proc do
+        define_method(:initialize) { |**options| super(**options).tap { remove_instance_variable(:@timeout) } }
+      end,
+      "the metrics reporter state is gone" => proc do
+        define_method(:initialize) { |**options| super(**options).tap { @metrics_reporter = nil } }
+      end
+    }
+
+    it "limits requests when the installed exporter has the expected private API" do
+      expect(described_class.build(**options)).to be_instance_of(described_class)
+      expect(logger).not_to have_received(:warn)
+    end
+
+    upstream_changes.each do |change, definition|
+      it "falls back to the unlimited upstream exporter when #{change}" do
+        fallback = Class.new(described_class, &definition).build(**options)
+        batch = [span("first"), span("second")]
+        version = Regexp.escape(OpenTelemetry::Exporter::OTLP::VERSION)
+
+        expect(fallback).to be_instance_of(OpenTelemetry::Exporter::OTLP::Exporter)
+        expect(fallback.export(batch)).to eq(OpenTelemetry::SDK::Trace::Export::SUCCESS)
+        expect(bodies.map(&:bytesize)).to eq([encoded_size(batch)])
+        expect(logger).to have_received(:warn)
+          .with(/cannot limit OTLP request size with opentelemetry-exporter-otlp #{version}/).once
+      end
+    end
+
+    it "accepts a transport that takes arbitrary keywords" do
+      compatible = Class.new(described_class) do
+        define_method(:send_bytes) { |bytes, **options| super(bytes, **options) }
+      end
+      expect(compatible.build(**options)).to be_instance_of(compatible)
+      expect(logger).not_to have_received(:warn)
+    end
+  end
 end

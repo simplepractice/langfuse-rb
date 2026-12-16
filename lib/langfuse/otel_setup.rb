@@ -136,7 +136,7 @@ module Langfuse
       end
 
       def build_otlp_exporter(config, metrics_reporter:)
-        SizeLimitedOtlpExporter.new(
+        SizeLimitedOtlpExporter.build(
           max_bytes: config.otel_max_batch_size_bytes,
           logger: config.logger,
           endpoint: "#{config.base_url}/api/public/otel/v1/traces",
