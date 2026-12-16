@@ -119,6 +119,23 @@ RSpec.describe "Dataset versions and schemas" do
     expect(link).to have_been_requested.twice
   end
 
+  it "round-trips a client-less dataset through Marshal with a working items lock" do
+    timestamp = Time.iso8601(version)
+    [nil, timestamp].each do |selected|
+      original = Langfuse::DatasetClient.new(JSON.parse(dataset.to_json), version: selected)
+      original.items unless selected
+      restored = Marshal.load(Marshal.dump(original))
+
+      expect(restored.name).to eq("example")
+      expect(restored.input_schema).to eq("type" => "string")
+      expect(restored.version).to eq(selected)
+      expect(restored.version).to be_frozen if selected
+      expect(restored.instance_variable_get(:@items_mutex)).to be_a(Mutex)
+    end
+    restored = Marshal.load(Marshal.dump(Langfuse::DatasetClient.new(JSON.parse(dataset.to_json))))
+    expect(Array.new(4) { Thread.new { restored.items.map(&:id) } }.map(&:value)).to all(eq(["latest"]))
+  end
+
   it "rejects a dataset version on local data" do
     expect do
       client.run_experiment(name: "local", data: [], task: :input.to_proc, dataset_version: version)

@@ -118,6 +118,28 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
+    # Serialize every instance variable except the items lock.
+    #
+    # A Mutex cannot be marshalled. A dataset built without a client was plain
+    # data before the lock was added, so keep it storable in Marshal-backed caches.
+    #
+    # @api private
+    # @return [Hash{Symbol => Object}] instance state without the lock
+    def marshal_dump
+      (instance_variables - [:@items_mutex]).to_h { |name| [name, instance_variable_get(name)] }
+    end
+
+    # Restore marshalled state and create a new items lock.
+    #
+    # @api private
+    # @param state [Hash{Symbol => Object}] state from {#marshal_dump}
+    # @return [void]
+    def marshal_load(state)
+      state.each { |name, value| instance_variable_set(name, value) }
+      @version.freeze
+      @items_mutex = Mutex.new
+    end
+
     private
 
     # The metadata endpoint cannot pin embedded items. Only the item list accepts a version.
