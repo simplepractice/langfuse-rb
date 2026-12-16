@@ -9,8 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
+- Add `config.otel_max_batch_size_bytes` and the `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` environment variable to cap each default OTLP request, measured as masked protobuf bytes before gzip. The default is 64 MiB. Custom `span_exporter` instances are not affected (#135).
+- Add the `langfuse.otlp_exporter.sent_spans` and `langfuse.otlp_exporter.oversized_spans` metrics reporter counters for spans in successful OTLP requests and spans skipped for size (#135).
 
 ### Changed
+- The default OTLP exporter now splits a batch over `otel_max_batch_size_bytes` into smaller requests in span order under one export timeout. A single span over the limit is dropped with one size-only warning per export, and the export still reports success. If the installed `opentelemetry-exporter-otlp` no longer provides the encoder and transport that the limit reuses, Langfuse logs one warning and exports without the limit (#135).
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).
