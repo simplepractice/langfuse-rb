@@ -1390,6 +1390,38 @@ RSpec.describe Langfuse::Client do
     let(:client) { described_class.new(valid_config) }
     let(:base_url) { valid_config.base_url }
 
+    it "gives a forked child fresh client locks while the parent looks up its project" do
+      skip "fork is not available" unless Process.respond_to?(:fork)
+
+      parent = Process.pid
+      started = Queue.new
+      release = Queue.new
+      locks = %i[@api_client_mutex @score_client_mutex @project_id_mutex]
+      inherited = locks.map { |name| client.instance_variable_get(name) }
+      allow(client.api_client).to receive(:get_projects) do
+        if Process.pid == parent
+          started << true
+          release.pop
+        end
+        { "data" => [{ "id" => Process.pid.to_s }] }
+      end
+
+      lookup = Thread.new { client.project_id }
+      expect(started.pop(timeout: 5)).to be(true)
+      pid, status, state = capture_forked_state do
+        fresh = locks.zip(inherited).all? { |name, lock| !client.instance_variable_get(name).equal?(lock) }
+        [fresh, client.project_id(retry_if_missing: true)]
+      end
+
+      expect(status).to be_success
+      expect(state).to eq([true, pid.to_s])
+      release << true
+      expect(lookup.value).to eq(parent.to_s)
+    ensure
+      release&.close
+      lookup&.join
+    end
+
     it "shares a failed retry among waiting callers and keeps the cached miss available to URL helpers" do
       started = Queue.new
       release = Queue.new

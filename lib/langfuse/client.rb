@@ -2,6 +2,7 @@
 
 require "concurrent/atomic/atomic_reference"
 require "forwardable"
+require_relative "fork_safety"
 require_relative "project_urls"
 
 module Langfuse
@@ -89,9 +90,7 @@ module Langfuse
     # @return [Client]
     def initialize(config)
       @config = config
-      @api_client_mutex = Mutex.new
-      @score_client_mutex = Mutex.new
-      @project_id_mutex = Mutex.new
+      initialize_mutexes
       # URL helpers can read the last completed lookup during an experiment retry.
       @project_lookup = Concurrent::AtomicReference.new
       if telemetry_enabled?
@@ -101,6 +100,7 @@ module Langfuse
       else
         config.validate_telemetry_disabled!
       end
+      ForkSafety.register(self)
     end
 
     # Fetch a prompt and return the appropriate client
@@ -710,6 +710,15 @@ module Langfuse
     # rubocop:enable Metrics/ParameterLists
 
     private
+
+    # A child keeps completed project lookups but must never wait on a parent thread.
+    # @api private
+    def initialize_mutexes
+      @api_client_mutex = Mutex.new
+      @score_client_mutex = Mutex.new
+      @project_id_mutex = Mutex.new
+    end
+    alias reset_after_fork initialize_mutexes
 
     def build_validated_api_client
       config.validate!
