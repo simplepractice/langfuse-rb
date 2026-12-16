@@ -46,9 +46,11 @@ on automatic HTTP-status retries outside the score transport. Prompt creation ca
 create another version when repeated, so retry it only when duplicate creation is
 acceptable or the previous outcome is known.
 
-Observation scans are the exception for timeouts. A page request from
+Observation scans are the exception. A page request from
 `each_observation_page`, and a `list_observations` request with an explicit
-`timeout:`, is sent once when it times out. Connection failures still retry.
+`timeout:`, is sent once when it times out while it connects or reads. Other
+connection failures and HTTP 429, 503 and 504 responses retry up to twice. The
+wait is the `Retry-After` value, at most 60 seconds, or 1 and then 2 seconds.
 
 Tracing and asynchronous score export log delivery failures. A successful flush
 call does not prove backend persistence. Normal exit attempts a flush but cannot

@@ -442,6 +442,13 @@ RSpec.describe Langfuse::ReadApi do
       )
     end
 
+    # The retry middleware sleeps between attempts; record the waits instead of sleeping.
+    def record_scan_waits
+      retry_middleware = client.api_client.send(:scan_connection).app.app
+      expect(retry_middleware).to be_a(Faraday::Retry::Middleware)
+      [].tap { |waits| allow(retry_middleware).to receive(:sleep) { |seconds| waits << seconds } }
+    end
+
     it "yields short and empty pages until the cursor is absent" do
       stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
       stub_page(cursor: "a", limit: 50, ids: [], next_cursor: "b")
@@ -532,18 +539,75 @@ RSpec.describe Langfuse::ReadApi do
       expect(timed_out).to have_been_made.times(6)
     end
 
-    it "keeps connection-failure retries and status handling for scan pages" do
-      refused = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "down"))
-                                                        .to_raise(Errno::ECONNREFUSED)
-      expect { client.each_observation_page(trace_id: "down").to_a }.to raise_error(Langfuse::ApiError)
-      expect(refused).to have_been_made.times(3)
+    it "sends a page once after a connect timeout and retries other connection failures" do
+      waits = record_scan_waits
+      scan = ->(trace_id) { client.each_observation_page(trace_id: trace_id).to_a }
+      attempts = { Net::OpenTimeout => 1, Errno::ETIMEDOUT => 1, Errno::ECONNREFUSED => 3, Errno::ECONNRESET => 3 }
+      attempts.each do |error, expected|
+        stub = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: error.name))
+                                                       .to_raise(error)
+        expect { scan.call(error.name) }.to raise_error(Langfuse::ApiError, /HTTP request failed/)
+        expect(stub).to have_been_made.times(expected)
+      end
+      expect(waits.size).to eq(4)
 
-      busy = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "busy"))
-                                                     .to_return(status: 503, body: "{}")
-      expect { client.list_observations(trace_id: "busy") }.to raise_error(Langfuse::ApiError, /503/)
-      plain_attempts = WebMock::RequestRegistry.instance.times_executed(busy.request_pattern)
-      expect { client.each_observation_page(trace_id: "busy").to_a }.to raise_error(Langfuse::ApiError, /503/)
-      expect(busy).to have_been_made.times(plain_attempts * 2)
+      plain = stub_request(:get, %r{/v2/observations}).with(query: { traceId: "plain" }).to_raise(Net::OpenTimeout)
+      expect { client.list_observations(trace_id: "plain") }.to raise_error(Langfuse::ApiError)
+      expect(plain).to have_been_made.times(3)
+    end
+
+    it "retries 429, 503 and 504 scan pages and then continues the scan" do
+      waits = record_scan_waits
+      [429, 503, 504].each do |status|
+        failing = { status: status, body: "{}", headers: { "Content-Type" => "application/json" } }
+        page = { status: 200, body: { data: [{ id: status }], meta: {} }.to_json, headers: failing[:headers] }
+        stub = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: status.to_s))
+                                                       .to_return(failing, failing, page)
+        expect(client.each_observation_page(trace_id: status.to_s).to_a.dig(0, "data", 0, "id")).to eq(status)
+        expect(stub).to have_been_made.times(3)
+      end
+      expect(waits.size).to eq(6)
+      expect(waits.each_slice(2)).to all(match([be_between(1, 1.2), be_between(2, 2.2)]))
+    end
+
+    it "waits for Retry-After on a rate-limited scan page, up to 60 seconds" do
+      waits = record_scan_waits
+      date = (Time.now + 30).httpdate
+      { "7" => 7, "600" => 60, date => be_between(25, 30), "soon" => be_between(1, 1.2) }.each do |header, expected|
+        limited = { status: 429, body: "{}", headers: { "Retry-After" => header } }
+        page = { status: 200, body: { data: [] }.to_json, headers: { "Content-Type" => "application/json" } }
+        stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: header))
+                                                .to_return(limited, page)
+        expect(client.list_observations(trace_id: header, timeout: 5)).to eq("data" => [])
+        expect(waits.pop).to match(expected)
+      end
+    end
+
+    it "raises the status error after two retries of a scan page" do
+      waits = record_scan_waits
+      limited = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "limited"))
+                                                        .to_return(status: 429, body: { message: "slow down" }.to_json,
+                                                                   headers: { "Retry-After" => "5",
+                                                                              "Content-Type" => "application/json" })
+      expect { client.each_observation_page(trace_id: "limited").to_a }
+        .to raise_error(Langfuse::ApiError, /429.*slow down/)
+      expect(limited).to have_been_made.times(3)
+      expect(waits).to eq([5, 5])
+
+      invalid = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "invalid"))
+                                                        .to_return(status: 400, body: "{}")
+      expect { client.each_observation_page(trace_id: "invalid").to_a }.to raise_error(Langfuse::ApiError, /400/)
+      expect(invalid).to have_been_made.once
+    end
+
+    it "leaves status handling of requests without a timeout unchanged" do
+      waits = record_scan_waits
+      busy = stub_request(:get, %r{/api/public/(v2/observations|v3/scores)})
+             .to_return(status: 429, body: "{}", headers: { "Retry-After" => "1" })
+      expect { client.list_observations(trace_id: "busy") }.to raise_error(Langfuse::ApiError, /429/)
+      expect { client.list_scores(limit: 1) }.to raise_error(Langfuse::ApiError, /429/)
+      expect(busy).to have_been_made.twice
+      expect(waits).to be_empty
     end
 
     it "rejects invalid request timeouts before fetching single pages or scans" do

@@ -69,7 +69,8 @@ module Langfuse
     # @param session_id [String, nil] Filter by session ID
     # @param version [String, nil] Filter by observation version
     # @param timeout [Numeric, nil] Request timeout in seconds, defaults to the client timeout.
-    #   A request with an explicit timeout is not sent again when it times out.
+    #   A request with an explicit timeout is not sent again when it times out, and
+    #   is retried up to twice for a 429, 503 or 504 response.
     # @param expand_metadata [String, nil] Comma-separated metadata keys to return non-truncated
     # @return [Hash] Full response hash with "data" rows and "meta" cursor info
     # @raise [ArgumentError] if the read is unbounded or the timeout is invalid

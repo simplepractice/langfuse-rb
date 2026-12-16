@@ -243,7 +243,8 @@ and filters as `list_observations`. The iterator limits each request to the rema
 `max_items` budget so the final cursor can resume the scan. The timeout applies
 only to the current observation request, in seconds. `timeout: nil` uses the
 client timeout. An observation request with an explicit `timeout`, and each scan
-page, is not sent again when it times out.
+page, is not sent again when it times out. It is sent again up to two times for
+a 429, 503 or 504 response. See [Data Access](DATA_ACCESS.md#cursor-pagination).
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.

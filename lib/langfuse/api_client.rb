@@ -732,13 +732,43 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
+    # Longest wait before one scan retry, in seconds. A larger Retry-After is shortened to this value.
+    SCAN_RETRY_MAX_WAIT = 60
+    private_constant :SCAN_RETRY_MAX_WAIT
+
     # @api private
-    # A scan page can run for the whole server time budget, so a timed-out page
-    # is reported instead of sent again. Status and connection retries are unchanged.
+    # A scan page can run for the whole server time budget, so a page that
+    # timed out (connect or read) is reported instead of sent again. A page is
+    # an idempotent GET, so 429, 503 and 504 responses are sent again.
     def scan_connection
-      @scan_connection ||= build_connection(
-        retry_settings: retry_options.merge(exceptions: retry_options[:exceptions] - [Faraday::TimeoutError])
+      @scan_connection ||= build_connection(retry_settings: scan_retry_options)
+    end
+
+    # @api private
+    # Faraday retries a status only when RetriableResponse is in the exception
+    # list. An empty method list makes retry_if decide each retry.
+    def scan_retry_options
+      retry_options.merge(
+        interval: 1, interval_randomness: 0.2, max_interval: SCAN_RETRY_MAX_WAIT,
+        methods: [], retry_if: ->(_env, error) { !connect_timeout?(error) },
+        exceptions: [Faraday::ConnectionFailed, Faraday::RetriableResponse],
+        header_parser_block: method(:retry_wait_seconds)
       )
+    end
+
+    def connect_timeout?(error)
+      cause = error.wrapped_exception if error.is_a?(Faraday::ConnectionFailed)
+      cause.is_a?(Timeout::Error) || cause.is_a?(Errno::ETIMEDOUT)
+    end
+
+    # Accepts delay seconds or an HTTP date, as Retry-After allows both.
+    def retry_wait_seconds(header)
+      return if header.nil?
+
+      seconds = Float(header, exception: false) || (Time.httpdate(header) - Time.now)
+      seconds.clamp(0, SCAN_RETRY_MAX_WAIT)
+    rescue ArgumentError
+      nil
     end
 
     def build_traces_params(**options)
