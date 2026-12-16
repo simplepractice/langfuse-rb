@@ -34,9 +34,11 @@ module Langfuse
       OpenTelemetry::Exporter::OTLP::Exporter.new(**)
     end
 
+    # Keywords other than +max_bytes+ and +logger+ are upstream OTLP exporter
+    # options, forwarded unchanged.
+    #
     # @param max_bytes [Integer] Maximum uncompressed protobuf request size
     # @param logger [Logger] Destination for size diagnostics
-    # @param options [Hash] OTLP exporter options
     # @return [SizeLimitedOtlpExporter]
     # @raise [ArgumentError] for invalid OTLP options
     def initialize(max_bytes:, logger:, **)

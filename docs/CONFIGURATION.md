@@ -131,6 +131,11 @@ individual size drops. After a batch exceeds the cap, the exporter encodes each 
 once more and packs the results into bounded requests. Each encoding records
 an `otel.otlp_exporter.encode_duration` measurement.
 
+The cap reuses the encoder and transport of `opentelemetry-exporter-otlp`, which
+are not public API. If the installed version no longer provides them, Langfuse
+logs one warning that names the gem version and exports through the plain OTLP
+exporter without the cap.
+
 Reporter methods may run on application or export threads and must be fast,
 thread-safe, and nonblocking. Reporter failures log a warning without stopping
 export. Shut down Langfuse before flushing or closing the reporter.
@@ -143,7 +148,7 @@ export. Shut down Langfuse before flushing or closing the reporter.
 | `LANGFUSE_SECRET_KEY` | `secret_key` |
 | `LANGFUSE_BASE_URL` | `base_url` |
 | `LANGFUSE_TIMEOUT` | `timeout`; integer seconds |
-| `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` | `otel_max_batch_size_bytes` (Integer) |
+| `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` | `otel_max_batch_size_bytes`; Integer. A non-integer value raises `ConfigurationError` when the configuration is built. Zero or a negative value fails tracing validation: tracing is disabled with a warning and `Langfuse.tracer_provider` raises `ConfigurationError`. |
 | `LANGFUSE_FLUSH_AT` | `batch_size`; Integer |
 | `LANGFUSE_FLUSH_INTERVAL` | `flush_interval`; numeric seconds |
 | `LANGFUSE_TRACING_ENABLED` | `tracing_enabled`; case-insensitive `true` or `false` |
