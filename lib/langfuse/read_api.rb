@@ -18,16 +18,6 @@ module Langfuse
   module ReadApi
     # Ruby keyword argument -> camelCase query parameter mappings. Start-time
     # bounds are handled separately because they need ISO 8601 formatting.
-    OBSERVATION_QUERY_PARAMS = {
-      trace_id: :traceId, fields: :fields, cursor: :cursor, limit: :limit,
-      filter: :filter, name: :name, user_id: :userId, type: :type,
-      level: :level, parent_observation_id: :parentObservationId,
-      is_root_observation: :isRootObservation, environment: :environment,
-      session_id: :sessionId, version: :version,
-      expand_metadata: :expandMetadata
-    }.freeze
-    private_constant :OBSERVATION_QUERY_PARAMS
-
     SCORE_QUERY_PARAMS = {
       limit: :limit, cursor: :cursor, fields: :fields, id: :id, name: :name,
       source: :source, data_type: :dataType, environment: :environment,
@@ -216,13 +206,6 @@ module Langfuse
       request(:get, "/api/public/v2/observations", params: build_observations_params(**),
                                                    timeout: timeout, retry_timeouts: retry_timeouts,
                                                    params_encoder: Faraday::FlatParamsEncoder)
-    end
-
-    def build_observations_params(**options)
-      map_query_params(OBSERVATION_QUERY_PARAMS, options).merge(
-        fromStartTime: format_query_time(options[:from_start_time]),
-        toStartTime: format_query_time(options[:to_start_time])
-      ).compact
     end
 
     def build_scores_params(**options)

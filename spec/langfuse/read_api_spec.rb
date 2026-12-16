@@ -629,6 +629,15 @@ RSpec.describe Langfuse::ReadApi do
       expect(a_request(:get, %r{/observations}).with(query: hash_including("cursor"))).not_to have_been_made
     end
 
+    it "validates scan filters independently of wrappers on the single-page method" do
+      allow(client.api_client).to receive(:list_observations).and_call_original
+      stub_page(cursor: nil, limit: 50, ids: [1])
+
+      pages = client.each_observation_page(trace_id: "trace", fields: "core")
+      expect(pages.first["data"]).to eq([{ "id" => 1 }])
+      expect { client.each_observation_page(trace_id: "trace", bogus: 1) }.to raise_error(ArgumentError, /bogus/)
+    end
+
     it "rejects missing bounds and unknown filters before returning an Enumerator" do
       expect { client.each_observation_page }.to raise_error(ArgumentError, /from_start_time/)
       expect { client.each_observation_page(from_start_time: from_time) }.to raise_error(ArgumentError, /to_start_time/)

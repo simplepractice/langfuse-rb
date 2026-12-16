@@ -3,6 +3,20 @@
 module Langfuse
   # Cursor iteration over the bounded observation reads provided by ReadApi.
   module ObservationPages
+    OBSERVATION_QUERY_PARAMS = {
+      trace_id: :traceId, fields: :fields, cursor: :cursor, limit: :limit,
+      filter: :filter, name: :name, user_id: :userId, type: :type,
+      level: :level, parent_observation_id: :parentObservationId,
+      is_root_observation: :isRootObservation, environment: :environment,
+      session_id: :sessionId, version: :version,
+      expand_metadata: :expandMetadata
+    }.freeze
+    private_constant :OBSERVATION_QUERY_PARAMS
+
+    OBSERVATION_SCAN_FILTERS = (OBSERVATION_QUERY_PARAMS.keys - %i[cursor limit] +
+                                %i[from_start_time to_start_time]).freeze
+    private_constant :OBSERVATION_SCAN_FILTERS
+
     # Iterate over observation pages, including short and empty pages with a continuation cursor.
     #
     # @param limit [Integer] Maximum rows per page (1 to 1000)
@@ -39,6 +53,23 @@ module Langfuse
     end
 
     private
+
+    def build_observations_params(**options)
+      map_query_params(OBSERVATION_QUERY_PARAMS, options).merge(
+        fromStartTime: format_query_time(options[:from_start_time]),
+        toStartTime: format_query_time(options[:to_start_time])
+      ).compact
+    end
+
+    # Checked before an Enumerator is returned, so a bad call fails where it is written.
+    def validate_scan_filters!(filters)
+      unknown = filters.keys - OBSERVATION_SCAN_FILTERS
+      unless unknown.empty?
+        raise ArgumentError, "unknown keyword#{'s' if unknown.size > 1}: #{unknown.map(&:inspect).join(', ')}"
+      end
+
+      validate_bounded_observation_read!(filters[:trace_id], filters[:from_start_time], filters[:to_start_time])
+    end
 
     # Shrink the request instead of trimming a page, so its cursor resumes at the next unread row.
     def scan_page_size(limit, remaining)
@@ -78,17 +109,6 @@ module Langfuse
       end
 
       validate_observation_timeout!(timeout) unless timeout.nil?
-    end
-
-    # Checked before an Enumerator is returned, so a bad call fails where it is written.
-    def validate_scan_filters!(filters)
-      accepted = method(:list_observations).parameters.map(&:last) - %i[cursor limit timeout]
-      unknown = filters.keys - accepted
-      unless unknown.empty?
-        raise ArgumentError, "unknown keyword#{'s' if unknown.size > 1}: #{unknown.map(&:inspect).join(', ')}"
-      end
-
-      validate_bounded_observation_read!(filters[:trace_id], filters[:from_start_time], filters[:to_start_time])
     end
   end
 end
