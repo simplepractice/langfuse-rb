@@ -38,7 +38,8 @@ The runner does not filter archived items; pass `data: dataset.items.select(&:ac
 when only active items should run.
 
 Optional arguments are `description:`, `metadata:`, `run_name:`, `experiment_id:`, `evaluators:`, and
-`run_evaluators:`. The default run name is `"name - timestamp"`.
+`run_evaluators:`. The default run name is `"name - timestamp"`; `nil` and `""`
+both select it.
 
 ## Evaluators
 
@@ -105,11 +106,17 @@ legacy dataset run endpoints to explicit calls such as `item.link` and `item.run
 For hosted data, `dataset_run_id` and `dataset_run_url` mirror `experiment_id`
 and `experiment_url`. These compatibility fields do not imply a legacy run exists.
 
+On Langfuse Cloud the legacy run read endpoints are removed: `get_dataset_run` and
+`list_dataset_runs` raise `Langfuse::ApiError` with HTTP 410. `item.link` and
+`item.run` writes still succeed there but cannot be read back, and they do not
+appear as experiments. Use `list_experiments` and `list_experiment_items` to read
+the results of `run_experiment`.
+
 ## Resume and Read Results
 
 Use the same `run_name:` on the same hosted dataset and project to reproduce
-the ID across workers. If the project lookup fails, the runner generates an ID
-and the results URL is unavailable. The next run retries the lookup. Pass the
+the ID across workers. If the project lookup fails, the runner logs one warning,
+generates an ID, and the results URL is unavailable. The next run retries the lookup. Pass the
 original group's ID explicitly to continue it. Local runs get a fresh ID and input-derived
 item IDs. Empty inputs have no item to supply a dataset ID and also get a fresh ID.
 Pass a nonblank `experiment_id:` to group either kind of run explicitly.
@@ -121,8 +128,8 @@ omit run evaluators on workers and score the combined results once.
 
 Each hosted dataset gets its own ID by default. Local items and rows without a
 dataset ID share a separate generated ID. The result includes every item.
-When mixing inputs, the result ID refers to the first hosted dataset and run
-evaluators receive only the items recorded under that ID. Use separate calls
+When mixing inputs, the runner logs one warning, the result ID refers to the first
+hosted dataset, and run evaluators receive only the items recorded under that ID. Use separate calls
 to score groups independently, or pass an explicit ID to score all items together.
 
 Every item result carries its own `experiment_id`, including failed items and
@@ -150,7 +157,9 @@ scores = client.list_scores(experiment_id: result.experiment_id, fields: "subjec
 ```
 
 Both experiment endpoints require an inclusive `from_start_time:` and accept an
-exclusive `to_start_time:`. Supply ISO 8601 strings or objects that respond to
-`iso8601`, including `Time` and `DateTime`. Pass `page.dig("meta", "cursor")` as `cursor:` with
+exclusive `to_start_time:`. Supply `Time` or `DateTime` values, or ISO 8601 strings
+with a time and a UTC offset such as `"2026-01-31T00:00:00Z"`. Other objects that
+respond to `iso8601` must return that form. A plain `Date` or a string without a
+time and offset raises `ArgumentError` before any request. Pass `page.dig("meta", "cursor")` as `cursor:` with
 unchanged filters to continue. Item scores and run scores appear on their
 respective endpoints. Use `list_scores` for independent, paginated score readback.

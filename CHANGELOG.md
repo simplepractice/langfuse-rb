@@ -9,12 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
+- Add `experiment_id:` to `Client#run_experiment` and `DatasetClient#run_experiment` so parallel workers and resumed runs record into one experiment. The value must be a non-blank String; anything else raises `ArgumentError` before any task or request runs (#136).
+- Add `ExperimentResult#experiment_url`, `Client#experiment_url(experiment_id)`, and `ItemResult#experiment_id`, which is set on every item result, including failed tasks (#136).
+- Add `Client#list_experiments` and `Client#list_experiment_items` for cursor-paginated experiment reads. Both require `from_start_time:` and accept an exclusive `to_start_time:` (#136).
+- Add `Client#project_id(retry_if_missing: true)` to retry a failed or empty project lookup. Concurrent callers share one request (#136).
 
 ### Changed
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).
 - Inbound Langfuse baggage entries that are not valid UTF-8 are dropped instead of failing the export batch (#133).
+- `run_experiment` records dataset-backed experiments through OpenTelemetry only and no longer creates legacy dataset run items. `get_dataset_run` and `list_dataset_runs` do not show these runs; read them with `list_experiments` and `list_experiment_items`. Run description and metadata reach Langfuse as experiment attributes, and the "Dataset run item linking failed" warning is gone. Explicit `item.link` and `item.run` calls are unchanged (#136).
+- `ExperimentResult#dataset_run_id` and `#dataset_run_url` now mirror `experiment_id` and `experiment_url` for dataset-backed runs. The ID is no longer the server's dataset run ID, and the URL points to `experiments/results?baseline=<id>` instead of `datasets/<id>/runs/<id>` (#136).
+- Dataset-backed runs get a deterministic default experiment ID derived from the project, dataset, and run name, matching the Python and JavaScript SDKs. Repeating a `run_name:` on the same dataset now adds items and scores to the same experiment (#136).
+- Run-level evaluations for local data are now persisted as scores under the experiment ID. They were only returned before. Run scores have no trace ID and bypass trace sampling (#136).
+- When one call mixes hosted datasets or hosted and local rows, each group is recorded as its own experiment. The result ID is the first hosted dataset's, run evaluators receive only that group's item results, and the runner logs one warning (#136).
+- `run_experiment` resolves the project ID before running items and retries a lookup that failed earlier. If the lookup fails, a dataset-backed run logs one warning, uses a random experiment ID, and returns no experiment URL (#136).
+- The default run name timestamp now has microsecond precision, and `run_name: ""` selects the default run name like `nil` (#136).
 
 ## [0.12.4] - 2026-10-12
 
