@@ -140,19 +140,19 @@ output = item.run(run_name: "qa-v2", run_metadata: { variant: "candidate" }) do 
 end
 ```
 
-`item.run` returns the block value. A task exception is re-raised after flushing
-and attempting the link; a link failure can also raise. These helpers create run
-links but do not add v4 experiment attribution. Use `run_experiment` when the run
-must appear as a complete experiment in Langfuse. On deployments that still
-accept legacy run links, `link` and `run` pass the selected snapshot as
-`datasetVersion`. Unpinned links omit the field.
+`item.run` returns the block value. It flushes and attempts the link before
+re-raising a task exception. Link failures can also raise.
 
-On Langfuse Cloud these legacy writes still succeed, but they cannot be read back.
-The run read endpoints are removed there (HTTP 410), and the linked runs do not
-appear in `list_experiments` or `list_experiment_items`. The `datasetVersion` of
-a link cannot be read back there either.
+Both helpers send `datasetVersion` only for items read from a pinned snapshot.
 
 ## Manage Runs
+
+`item.link` and `item.run` create legacy links. Langfuse Cloud accepts these
+writes but returns HTTP 410 (`Langfuse::ApiError`) for `get_dataset_run` and
+`list_dataset_runs`. Linked runs do not appear in experiment queries.
+
+Use [`run_experiment` and the experiment read methods](EXPERIMENTS.md#resume-and-read-results)
+for new runs. Servers with v3 read endpoints can still query legacy runs.
 
 ```ruby
 run = client.get_dataset_run(dataset_name: "qa-eval", run_name: "qa-v2")
@@ -160,13 +160,6 @@ runs = client.list_dataset_runs(dataset_name: "qa-eval")
 client.delete_dataset_run(dataset_name: "qa-eval", run_name: "qa-v2")
 ```
 
-Run reads return hashes with string keys; `get_dataset_run` includes linked run
-items. Deleting a missing run raises `Langfuse::NotFoundError`, unlike item deletion.
-
-Langfuse Cloud removed the legacy run read endpoints. `get_dataset_run` and
-`list_dataset_runs` raise `Langfuse::ApiError` with HTTP 410 there. They remain
-available on self-hosted servers that still serve the Langfuse v3 API, where they
-show only runs created with `item.link` or `item.run`. `run_experiment` does not
-create legacy runs. Read its results with `list_experiments` and
-`list_experiment_items`; see [Experiments](EXPERIMENTS.md#resume-and-read-results).
+Read methods return hashes with string keys. `get_dataset_run` includes linked
+items. Deleting a missing run raises `Langfuse::NotFoundError`.
 See [API Reference](API_REFERENCE.md#datasets) for all parameters.

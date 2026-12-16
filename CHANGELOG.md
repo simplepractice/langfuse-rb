@@ -9,10 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
-- Add `experiment_id:` to `Client#run_experiment` and `DatasetClient#run_experiment` so parallel workers and resumed runs record into one experiment. The value must be a non-blank String; anything else raises `ArgumentError` before any task or request runs (#136).
-- Add `ExperimentResult#experiment_url`, `Client#experiment_url(experiment_id)`, and `ItemResult#experiment_id`, which is set on every item result, including failed tasks (#136).
-- Add `Client#list_experiments` and `Client#list_experiment_items` for cursor-paginated experiment reads. Both require `from_start_time:` and accept an exclusive `to_start_time:`. Bounds are `Time` or `DateTime` values, or ISO 8601 strings with a time and UTC offset; a plain `Date` or a string the API cannot interpret raises `ArgumentError` before any request (#136).
-- Add `Client#project_id(retry_if_missing: true)` to retry a failed or empty project lookup. Concurrent callers share one request (#136).
+- Pass `experiment_id:` to `run_experiment` to share a run across workers. Each item reports its experiment ID, even on failure. Use `result.experiment_url` or `client.experiment_url(id)` to open the results (#136).
+- Read [experiments and items](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items`. Both require `from_start_time:` and paginate by cursor (#136).
+- Retry a failed project lookup with `client.project_id(retry_if_missing: true)` (#136).
 - Add `version:` to `get_dataset` and `list_dataset_items` to read dataset items as of a timestamp. Pass a `Time` or an RFC 3339 string with a timezone. Future versions raise `ArgumentError`. Concurrent calls to `items` on a fetched dataset share one load with the same timestamp across all pages (#137).
 - Add `DatasetClient#version` for the selected snapshot, and `DatasetItemClient#version` (item revision) and `DatasetItemClient#dataset_version` (snapshot the item was read from) (#137).
 - Add `dataset_version:` to `run_experiment`. Each dataset item root records the snapshot in `langfuse.experiment.item.version`; with `data:`, it only checks that every dataset item was read at that snapshot and raises `ArgumentError` otherwise. Unlike the JavaScript SDK, a version is never assigned to an item that was read without one (#137).
@@ -24,13 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).
 - Inbound Langfuse baggage entries that are not valid UTF-8 are dropped instead of failing the export batch (#133).
-- `run_experiment` records dataset-backed experiments through OpenTelemetry only and no longer creates legacy dataset run items. `get_dataset_run` and `list_dataset_runs` do not show these runs; read them with `list_experiments` and `list_experiment_items`. Run description and metadata reach Langfuse as experiment attributes, and the "Dataset run item linking failed" warning is gone. Explicit `item.link` and `item.run` calls are unchanged (#136).
-- `ExperimentResult#dataset_run_id` and `#dataset_run_url` now mirror `experiment_id` and `experiment_url` for dataset-backed runs. The ID is no longer the server's dataset run ID, and the URL points to `experiments/results?baseline=<id>` instead of `datasets/<id>/runs/<id>` (#136).
-- Dataset-backed runs get a deterministic default experiment ID derived from the project, dataset, and run name, matching the Python and JavaScript SDKs. Repeating a `run_name:` on the same dataset now adds items and scores to the same experiment (#136).
-- Run-level evaluations for local data are now persisted as scores under the experiment ID. They were only returned before. Run scores have no trace ID and bypass trace sampling (#136).
-- When one call mixes hosted datasets or hosted and local rows, each group is recorded as its own experiment. The result ID is the first hosted dataset's, run evaluators receive only that group's item results, and the runner logs one warning (#136).
-- `run_experiment` resolves the project ID before running items and retries a lookup that failed earlier. If the lookup fails, a dataset-backed run logs one warning, uses a random experiment ID, and returns no experiment URL (#136).
-- The default run name timestamp now has microsecond precision, and `run_name: ""` selects the default run name like `nil` (#136).
+- `run_experiment` writes items through OpenTelemetry only. For hosted runs, `dataset_run_id` and `dataset_run_url` now point to the experiment. Legacy dataset run reads exclude these results. Explicit `item.link` and `item.run` calls are unchanged (#136).
+- Reusing a run name in the same project and dataset appends items and scores to one experiment. A failed project lookup generates a fresh ID. A missing or empty run name defaults to the experiment name plus a timestamp with microseconds (#136).
+- Local runs now persist run scores. Mixed inputs create separate experiments by default. The first hosted dataset determines the result ID and which items run evaluators receive (#136).
 
 ## [0.12.4] - 2026-10-12
 

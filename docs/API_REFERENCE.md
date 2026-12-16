@@ -337,9 +337,8 @@ Langfuse::Evaluation.new(
 )
 ```
 
-Experiment time bounds take `Time`, `DateTime`, or ISO 8601 strings with a time and
-a UTC offset. See [Experiments](EXPERIMENTS.md#resume-and-read-results) for the
-accepted string forms.
+Both list methods return one page. Pass `from_start_time:` (inclusive) and
+optionally `to_start_time:` (exclusive). See [time formats and pagination](EXPERIMENTS.md#resume-and-read-results).
 
 Provide exactly one of `data` or `dataset_name` to the client method. The dataset
 method uses its current items. Both return `ExperimentResult`. Evaluations expose
@@ -357,7 +356,7 @@ client.dataset_run_url(dataset_id:, dataset_run_id:)
 client.experiment_url(experiment_id)
 ```
 
-These return strings or nil if project lookup fails. URL helpers cache the
-lookup outcome. Pass `retry_if_missing: true` to retry a failed or empty lookup.
-Concurrent experiments share an in-flight lookup. URL helpers keep returning
-`nil` during a retry. Creating an observation alone does not require this request.
+These methods return strings, or `nil` if project lookup fails. The client caches
+the result. `project_id(retry_if_missing: true)` retries an empty or failed lookup.
+Concurrent callers share the request. URL helpers return `nil` until it succeeds.
+Creating an observation alone requires no lookup.
