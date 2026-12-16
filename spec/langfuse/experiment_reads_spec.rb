@@ -58,6 +58,16 @@ RSpec.describe Langfuse::ExperimentReads do
         expect { client.public_send(method, from_start_time: invalid) }.to raise_error(ArgumentError)
       end
     end
+
+    it "rejects bounds without a time and offset for #{method} before any request" do
+      [Date.new(2026, 7, 1), "2026-07-01", "2026-07-01T00:00:00", 1_782_864_000].each do |invalid|
+        expect { client.public_send(method, from_start_time: invalid) }
+          .to raise_error(ArgumentError, /time and UTC offset/)
+        expect { client.public_send(method, from_start_time: start, to_start_time: invalid) }
+          .to raise_error(ArgumentError, /plain Date is not accepted/)
+      end
+      expect(WebMock).not_to have_requested(:get, /experiment/)
+    end
   end
 
   it "propagates API errors" do
