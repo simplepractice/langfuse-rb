@@ -146,6 +146,33 @@ RSpec.describe Langfuse::OtelSetup do
       described_class.setup(config)
     end
 
+    it "can start and shut down tracing in a child while another thread holds the setup lock" do
+      skip "fork is not available" unless Process.respond_to?(:fork)
+
+      started = Queue.new
+      release = Queue.new
+      lock = described_class.const_get(:SETUP_MUTEX, false)
+      worker = Thread.new do
+        lock.synchronize do
+          started << true
+          release.pop
+        end
+      end
+      expect(started.pop(timeout: 5)).to be(true)
+
+      _, status, state = capture_forked_state do
+        described_class.setup(config)
+        running = described_class.initialized?
+        described_class.shutdown(timeout: 1)
+        [running, described_class.initialized?]
+      end
+      expect(status).to be_success
+      expect(state).to eq([true, false])
+    ensure
+      release&.close
+      worker&.join
+    end
+
     it "keeps an injected exporter live during concurrent setup" do
       providers = Queue.new
       threads = 5.times.map { Thread.new { providers << described_class.setup(config) } }

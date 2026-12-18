@@ -103,6 +103,9 @@ require_relative "langfuse/client"
 
 # rubocop:disable Metrics/ModuleLength
 module Langfuse
+  CLIENT_MUTEX = Mutex.new
+  private_constant :CLIENT_MUTEX
+
   # rubocop:disable Metrics/ClassLength
   class << self
     # Set the global configuration object and start its process-exit lifecycle.
@@ -141,7 +144,8 @@ module Langfuse
     #
     # @return [Client] the global client instance
     def client
-      @client ||= Client.new(configuration)
+      # Concurrent first callers must enqueue scores on the same client.
+      @client || CLIENT_MUTEX.synchronize { @client ||= Client.new(configuration) }
     end
 
     # Discover immediate, non-hidden skill directories containing a regular SKILL.md file.
