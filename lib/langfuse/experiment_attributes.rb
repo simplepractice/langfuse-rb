@@ -51,10 +51,11 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
-    def self.root(description:, expected_output:, mask: nil)
+    def self.root(description:, expected_output:, dataset_version: nil, mask: nil)
       masked_output = Masking.apply(expected_output, mask: mask)
       {
         OtelAttributes::EXPERIMENT_DESCRIPTION => description,
+        OtelAttributes::EXPERIMENT_ITEM_VERSION => DatasetVersion.format(dataset_version),
         OtelAttributes::EXPERIMENT_ITEM_EXPECTED_OUTPUT =>
           OtelAttributes.serialize(masked_output, preserve_strings: true)
       }.compact

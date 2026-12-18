@@ -192,6 +192,7 @@ module Langfuse
       ExperimentAttributes.root(
         description: @description,
         expected_output: item.expected_output,
+        dataset_version: item.is_a?(DatasetItemClient) ? item.dataset_version : nil,
         mask: Langfuse.configuration.mask
       )
     end

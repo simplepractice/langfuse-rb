@@ -32,13 +32,40 @@ API-returned nested input, expected-output, and metadata hashes have string keys
 
 | Object | Readers |
 | --- | --- |
-| `DatasetClient` | `id`, `name`, `description`, `metadata`, `created_at`, `updated_at`, `url`, `items` |
-| `DatasetItemClient` | `id`, `dataset_id`, `input`, `expected_output`, `metadata`, `source_trace_id`, `source_observation_id`, `status`, `created_at`, `updated_at` |
+| `DatasetClient` | `id`, `name`, `description`, `metadata`, `created_at`, `updated_at`, `url`, `items`, `input_schema`, `expected_output_schema`, `version` |
+| `DatasetItemClient` | `id`, `dataset_id`, `version`, `dataset_version`, `input`, `expected_output`, `metadata`, `source_trace_id`, `source_observation_id`, `status`, `created_at`, `updated_at` |
 
 Timestamps are `Time` or `nil`. Items expose `active?` and `archived?`; `status`
-is `"ACTIVE"` or `"ARCHIVED"`. `dataset.items` memoizes wrapped items from the
-response, or fetches them through `list_dataset_items` if none were embedded.
-Refetch the dataset to obtain a new view of its items.
+is `"ACTIVE"` or `"ARCHIVED"`. The dataset caches `items`. Fetch it again to
+load changes.
+
+## Schemas and Historical Items
+
+Pass JSON Schemas to `create_dataset` to validate item writes. Langfuse
+rejects invalid schemas and items with `Langfuse::ApiError`.
+
+```ruby
+dataset = client.create_dataset(
+  name: "uppercase",
+  input_schema: { type: "string" },
+  expected_output_schema: { type: "string" }
+)
+item = client.create_dataset_item(dataset_name: dataset.name, input: "ruby", expected_output: "RUBY")
+snapshot = item.version || raise("The server did not return an item version")
+pinned = client.get_dataset(dataset.name, version: snapshot)
+result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase })
+```
+
+Use `item.version` for one item's revision and `pinned.version` to repeat the
+whole snapshot. Both `get_dataset` and `list_dataset_items` accept `version:`
+as a `Time` or an RFC 3339 timestamp with a time zone. Future dates raise
+`ArgumentError`. Only item lists are historical. Schemas and `get_dataset_item`
+always reflect current data.
+
+With `dataset_name:`, pass `dataset_version:` to select an experiment snapshot.
+With `data:`, pinned items carry their own `dataset_version`. If you also pass
+`dataset_version:`, every dataset item must come from that same millisecond or
+the SDK raises `ArgumentError` before running the task. Local rows stay unversioned.
 
 ## List and Delete
 
@@ -80,6 +107,9 @@ end
 
 `item.run` returns the block value. It flushes and attempts the link before
 re-raising a task exception. Link failures can also raise.
+
+Both helpers include the snapshot for pinned items. For manual links, pass
+`dataset_version:` to `create_dataset_run_item`.
 
 ## Manage Runs
 
