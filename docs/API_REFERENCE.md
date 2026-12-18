@@ -204,9 +204,8 @@ and batch delivery limits.
 
 ## Data Access
 
-List methods return one page as a hash with `data` and pagination `meta`.
-Pass the cursor to fetch the next page, or use `each_observation_page` to
-iterate automatically. Observation `input` and `output` remain JSON strings.
+List methods return one page with `data` and `meta`. Observation `input` and
+`output` are JSON strings.
 
 ```ruby
 client.list_observations(
@@ -238,9 +237,8 @@ strings. `environment` is an array of strings. `type` uses uppercase names such 
 `filter` is a JSON string of structured filters and takes precedence over individual
 filters at the backend. `expand_metadata` is a comma-separated list of metadata keys.
 
-`each_observation_page` yields pages or returns an Enumerator. `max_items:`
-limits rows per call. See [cursor pagination](DATA_ACCESS.md#cursor-pagination)
-for resuming scans and setting read timeouts.
+[`each_observation_page`](DATA_ACCESS.md#cursor-pagination) yields pages or
+returns an Enumerator. `max_items:` limits the total rows per call.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.

@@ -8,8 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Iterate [observation pages](docs/DATA_ACCESS.md#cursor-pagination) with `each_observation_page`. Use `max_items:` to bound a scan and `cursor:` to resume it (#134).
-- Observation scans default to a 60-second read timeout and retry connection failures and HTTP 429, 503 and 504. A numeric `timeout:` on `list_observations` selects the same retry policy. Requires `faraday-retry` 2.2.0 or later (#134).
+- Use [`each_observation_page`](docs/DATA_ACCESS.md#cursor-pagination) to scan observations and resume with a cursor. Observation reads preserve fractional seconds. Scans default to a 60-second read timeout and require `faraday-retry` 2.2 or later (#134).
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
 
 ### Changed

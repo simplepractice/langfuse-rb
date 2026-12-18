@@ -42,8 +42,9 @@ timestamp. Asynchronous failures follow the retention and rejection rules in
 For a retry across separate calls, reuse the same `id`, `timestamp`, and score data.
 
 [Observation scans](DATA_ACCESS.md#cursor-pagination) retry connection failures
-and HTTP 429, 503 and 504 up to twice. A read timeout ends the scan immediately.
-`list_observations` uses this policy only with a numeric `timeout:`.
+and HTTP 429, 503 and 504 up to twice. Each wait is at most 60 seconds. A read
+timeout ends the scan. `list_observations` uses these rules only with a numeric
+`timeout:`.
 
 Other API requests retry connection failures and timeouts up to twice. Repeating
 a prompt creation request can create another version.

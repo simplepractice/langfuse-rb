@@ -33,45 +33,28 @@ have a physical parent when upstream spans were filtered.
 
 ### Cursor Pagination
 
-`each_observation_page` accepts the same bounds and filters as `list_observations`.
-It yields complete responses or returns an Enumerator. Invalid options, unknown
-filters and missing bounds raise `ArgumentError` immediately, even without a block.
-
-Start with a `nil` or empty cursor. The iterator follows the cursor through short
-and empty pages until the server returns no cursor or the row budget runs out.
-`limit:` sets the page size (1–1000). `max_items:` caps rows per call and shrinks
-the final request so the next cursor starts at the first unread row.
+`each_observation_page` yields full pages or returns an Enumerator. It accepts
+the same filters as `list_observations` and follows the cursor through short
+or empty pages. Set `limit:` for rows per page (1–1000) and `max_items:` for
+rows per call.
 
 ```ruby
-window_end = Time.now.utc
-options = {
-  from_start_time: window_end - 3600, to_start_time: window_end, type: "GENERATION",
-  fields: "core,basic,usage", limit: 100, max_items: 250, timeout: 90
-}
+client = Langfuse.client
+options = { trace_id: trace_id, limit: 100, max_items: 250 }
 cursor = nil
-Langfuse.client.each_observation_page(**options) do |page|
+
+client.each_observation_page(**options) do |page|
   page.fetch("data").each { |row| puts row.fetch("id") }
   cursor = page.dig("meta", "cursor")
 end
-
-# Resume with the same bounds and filters for up to 250 more rows.
-unless cursor.to_s.empty?
-  next_pages = Langfuse.client.each_observation_page(**options, cursor: cursor)
-end
 ```
 
-Save the cursor only after processing the whole page. A failed request, malformed
-page or repeated request cursor raises `Langfuse::ApiError` before the page is yielded.
+Save the cursor after processing each page. If it is present, resume with
+`client.each_observation_page(**options, cursor: cursor)`. Keep the same filters
+and time bounds. A repeated cursor raises `Langfuse::ApiError`.
 
-| Request | Read timeout | Retries on read timeout | Retries on HTTP 429, 503 or 504 |
-| --- | --- | --- | --- |
-| `each_observation_page` | 60 seconds by default, client timeout for `nil` | None | Up to 2 |
-| `list_observations(timeout: seconds)` | Specified seconds | None | Up to 2 |
-| `list_observations` with `timeout:` omitted or `nil` | Client timeout | Up to 2 | None |
-
-Both methods accept a positive `timeout:` in seconds. Connections always use
-the client timeout and retry up to twice on failure. Scans honor `Retry-After`
-up to 60 seconds per wait. Without it, delays are about 1 and 2 seconds.
+Each page has a 60-second read timeout. Set `timeout:` in seconds or pass `nil`
+to use the client timeout. See [retry behavior](ERROR_HANDLING.md#delivery-and-retries).
 
 ## Query Metrics
 

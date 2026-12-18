@@ -59,6 +59,20 @@ RSpec.describe Langfuse::ReadApi do
         expect(result.dig("meta", "cursor")).to eq("bmV4dC1wYWdl")
       end
 
+      it "preserves a subsecond window across pages and single reads" do
+        bounds = { from_start_time: from_time + Rational(123_456, 1_000_000),
+                   to_start_time: from_time + Rational(654_321, 1_000_000) }
+        query = { fromStartTime: "2026-07-01T00:00:00.123456Z", toStartTime: "2026-07-01T00:00:00.654321Z" }
+        path = "/api/public/v2/observations"
+        stub_json_get(path, query: query, body: observations_response)
+        stub_json_get(path, query: query.merge(limit: 50), body: observations_response)
+        stub_json_get(path, query: query.merge(limit: 50, cursor: "bmV4dC1wYWdl"), body: { data: [], meta: {} })
+
+        expect(api_client.list_observations(**bounds)).to eq(observations_response)
+        pages = api_client.each_observation_page(**bounds).to_a
+        expect(pages.map { |page| page.fetch("data").size }).to eq([2, 0])
+      end
+
       it "serializes Time bounds to ISO 8601" do
         api_client.list_observations(from_start_time: from_time, to_start_time: to_time)
         expect(

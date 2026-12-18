@@ -56,9 +56,18 @@ module Langfuse
 
     def build_observations_params(**options)
       map_query_params(OBSERVATION_QUERY_PARAMS, options).merge(
-        fromStartTime: format_query_time(options[:from_start_time]),
-        toStartTime: format_query_time(options[:to_start_time])
+        fromStartTime: observation_time(options[:from_start_time]),
+        toStartTime: observation_time(options[:to_start_time])
       ).compact
+    end
+
+    # A window shorter than a second can collapse if both bounds lose their fractions.
+    # @api private
+    def observation_time(value)
+      return format_query_time(value) unless value.is_a?(Time) || value.is_a?(DateTime)
+
+      time = value.to_time
+      time.iso8601(time.subsec.zero? ? 0 : 6)
     end
 
     # Checked before an Enumerator is returned, so a bad call fails where it is written.
