@@ -204,9 +204,8 @@ and batch delivery limits.
 
 ## Data Access
 
-These calls return parsed response hashes, including `data` and any pagination
-`meta`. List calls return one page; callers advance the cursor themselves.
-Observation `input` and `output` remain JSON-encoded strings inside that response.
+List methods return one page with `data` and `meta`. Observation `input` and
+`output` are JSON strings.
 
 ```ruby
 client.list_observations(
@@ -214,8 +213,10 @@ client.list_observations(
   fields: nil, cursor: nil, limit: nil, filter: nil,
   name: nil, user_id: nil, type: nil, level: nil,
   parent_observation_id: nil, is_root_observation: nil,
-  environment: nil, session_id: nil, version: nil, expand_metadata: nil
+  environment: nil, session_id: nil, version: nil, expand_metadata: nil, timeout: nil
 )
+
+client.each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
 
 client.query_metrics(query:)
 
@@ -235,6 +236,9 @@ strings. `environment` is an array of strings. `type` uses uppercase names such 
 `io`, `metadata`, `model`, `usage`, `prompt`, `metrics`, and `trace_context`.
 `filter` is a JSON string of structured filters and takes precedence over individual
 filters at the backend. `expand_metadata` is a comma-separated list of metadata keys.
+
+[`each_observation_page`](DATA_ACCESS.md#cursor-pagination) yields pages or
+returns an Enumerator. `max_items:` limits the total rows per call.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.
@@ -264,8 +268,8 @@ Use observation reads for current trace traversal.
 ## Datasets
 
 ```ruby
-client.create_dataset(name:, description: nil, metadata: nil)
-client.get_dataset(name)
+client.create_dataset(name:, description: nil, metadata: nil, input_schema: nil, expected_output_schema: nil)
+client.get_dataset(name, version: nil)
 client.list_datasets(page: nil, limit: nil)
 
 client.create_dataset_item(
@@ -274,18 +278,20 @@ client.create_dataset_item(
 )
 client.get_dataset_item(id)
 client.list_dataset_items(
-  dataset_name:, page: nil, limit: nil, source_trace_id: nil, source_observation_id: nil
+  dataset_name:, page: nil, limit: nil, source_trace_id: nil, source_observation_id: nil, version: nil
 )
 client.delete_dataset_item(id)
 
 client.create_dataset_run_item(
-  dataset_item_id:, run_name:, trace_id: nil, observation_id: nil,
+  dataset_item_id:, run_name:, trace_id: nil, dataset_version: nil, observation_id: nil,
   metadata: nil, run_description: nil
 )
 client.get_dataset_run(dataset_name:, run_name:)
 client.list_dataset_runs(dataset_name:, page: nil, limit: nil)
 client.delete_dataset_run(dataset_name:, run_name:)
 ```
+
+See [Datasets](DATASETS.md#schemas-and-historical-items) for schemas and snapshot selection.
 
 Create/get dataset methods return `DatasetClient`; create/get item methods return
 `DatasetItemClient`. Dataset lists return one page of metadata hashes. Item and run
@@ -305,13 +311,23 @@ and linking. See [Datasets](DATASETS.md) for object readers and error behavior.
 
 ```ruby
 client.run_experiment(
-  name:, task:, data: nil, dataset_name: nil, description: nil,
-  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil
+  name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
+  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil
 )
 
 dataset.run_experiment(
   name:, task:, description: nil, evaluators: [], run_evaluators: [],
-  metadata: nil, run_name: nil
+  metadata: nil, run_name: nil, experiment_id: nil
+)
+
+client.list_experiments(
+  from_start_time:, to_start_time: nil, id: nil, name: nil, dataset_id: nil,
+  fields: nil, limit: nil, score_limit: nil, cursor: nil, filter: nil
+)
+client.list_experiment_items(
+  from_start_time:, to_start_time: nil, experiment_id: nil, experiment_name: nil,
+  experiment_item_id: nil, dataset_id: nil, fields: nil, limit: nil,
+  score_limit: nil, cursor: nil, filter: nil
 )
 
 Langfuse::Evaluation.new(
@@ -319,21 +335,19 @@ Langfuse::Evaluation.new(
 )
 ```
 
-Provide exactly one of `data` or `dataset_name` to the client method. The dataset
-method uses its current items. Both return `ExperimentResult`. Evaluations expose
-their constructor fields and `to_h`; only numeric, boolean, and categorical types
-are accepted. See [Experiments](EXPERIMENTS.md) for callable contracts, result
-objects, persistence limits, and v4 attribution.
+Pass either `data:` or `dataset_name:` to `client.run_experiment`.
+`dataset.run_experiment` uses the dataset's items. Both return `ExperimentResult`.
+See [Experiments](EXPERIMENTS.md) for evaluators and [reading results](EXPERIMENTS.md#resume-and-read-results).
 
 ## URLs
 
 ```ruby
-client.project_id
+client.project_id(retry_if_missing: false)
 client.trace_url(trace_id)
 client.dataset_url(dataset_id)
 client.dataset_run_url(dataset_id:, dataset_run_id:)
+client.experiment_url(experiment_id)
 ```
 
-These return strings or nil if project lookup fails. The client attempts project
-lookup once and caches the outcome; creating an observation alone does not require
-this request.
+These methods return `nil` if project lookup fails. Use
+`client.project_id(retry_if_missing: true)` to retry a failed lookup.

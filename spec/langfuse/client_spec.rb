@@ -1390,6 +1390,67 @@ RSpec.describe Langfuse::Client do
     let(:client) { described_class.new(valid_config) }
     let(:base_url) { valid_config.base_url }
 
+    it "gives a forked child fresh client locks while the parent looks up its project" do
+      skip "fork is not available" unless Process.respond_to?(:fork)
+
+      parent = Process.pid
+      started = Queue.new
+      release = Queue.new
+      locks = %i[@api_client_mutex @score_client_mutex @project_id_mutex]
+      inherited = locks.map { |name| client.instance_variable_get(name) }
+      allow(client.api_client).to receive(:get_projects) do
+        if Process.pid == parent
+          started << true
+          release.pop
+        end
+        { "data" => [{ "id" => Process.pid.to_s }] }
+      end
+
+      lookup = Thread.new { client.project_id }
+      expect(started.pop(timeout: 5)).to be(true)
+      pid, status, state = capture_forked_state do
+        fresh = locks.zip(inherited).all? { |name, lock| !client.instance_variable_get(name).equal?(lock) }
+        [fresh, client.project_id(retry_if_missing: true)]
+      end
+
+      expect(status).to be_success
+      expect(state).to eq([true, pid.to_s])
+      release << true
+      expect(lookup.value).to eq(parent.to_s)
+    ensure
+      release&.close
+      lookup&.join
+    end
+
+    it "shares a failed retry among waiting callers and keeps the cached miss available to URL helpers" do
+      started = Queue.new
+      release = Queue.new
+      attempts = 0
+      allow(client.api_client).to receive(:get_projects) do
+        attempts += 1
+        if attempts == 2
+          started << true
+          release.pop
+        end
+        { "data" => [] }
+      end
+      expect(client.project_id).to be_nil
+
+      first = Thread.new { client.project_id(retry_if_missing: true) }
+      expect(started.pop(timeout: 5)).to be(true)
+      second = Thread.new { client.project_id(retry_if_missing: true) }
+      Timeout.timeout(5) { Thread.pass until second.status == "sleep" }
+      url = Thread.new { client.trace_url("trace") }
+      expect(url.join(2)).to eq(url)
+      expect(url.value).to be_nil
+      release << true
+      expect([first.value, second.value]).to eq([nil, nil])
+      expect(attempts).to eq(2)
+    ensure
+      release << true
+      [first, second, url].compact.each(&:join)
+    end
+
     context "when API returns project data" do
       before do
         stub_request(:get, "#{base_url}/api/public/projects")
@@ -2523,6 +2584,13 @@ RSpec.describe Langfuse::Client do
     context "with argument validation" do
       let(:task) { ->(_item) { "output" } }
 
+      it "rejects a blank experiment ID before requesting dataset items" do
+        expect do
+          client.run_experiment(name: "test", task: task, dataset_name: "ds", experiment_id: " ")
+        end.to raise_error(ArgumentError, /experiment_id/)
+        expect(a_request(:get, %r{/dataset-items})).not_to have_been_made
+      end
+
       it "raises ArgumentError when both data: and dataset_name: are provided" do
         expect do
           client.run_experiment(name: "test", task: task, data: [{ input: "x" }], dataset_name: "ds")
@@ -2534,6 +2602,53 @@ RSpec.describe Langfuse::Client do
           client.run_experiment(name: "test", task: task)
         end.to raise_error(ArgumentError, "Provide data: or dataset_name:")
       end
+    end
+
+    it "recovers a stable hosted identity after failed and empty project lookups" do
+      headers = { "Content-Type" => "application/json" }
+      request = stub_request(:get, "#{base_url}/api/public/projects").to_return(
+        { status: 500, body: "{}", headers: headers },
+        { status: 200, body: '{"data":[]}', headers: headers },
+        { status: 200, body: '{"data":[{"id":"project-1"}]}', headers: headers }
+      )
+      item = Langfuse::DatasetItemClient.new({ "id" => "row", "datasetId" => "ds-1" })
+      options = { name: "test", run_name: "nightly", task: :input.to_proc, data: [item] }
+
+      expect(client.run_experiment(**options).experiment_url).to be_nil
+      expect(client.run_experiment(**options).experiment_url).to be_nil
+      recovered = client.run_experiment(**options)
+      expect(recovered.experiment_id).to eq("b35f68e203c1032e")
+      expect(recovered.experiment_url).to end_with("project/project-1/experiments/results?baseline=b35f68e203c1032e")
+      expect(client.run_experiment(**options).experiment_id).to eq(recovered.experiment_id)
+      expect(request).to have_been_requested.times(3)
+    end
+
+    it "samples item scores with their traces and keeps experiment scores independent" do
+      Langfuse.reset!
+      Langfuse.configure do |config|
+        config.public_key = "pk_test"
+        config.secret_key = "sk_test"
+        config.sample_rate = 0.0
+      end
+      url = Langfuse.configuration.base_url
+      stub_request(:get, "#{url}/api/public/projects")
+        .to_return(body: '{"data":[{"id":"project"}]}', headers: { "Content-Type" => "application/json" })
+      scores = []
+      stub_request(:post, "#{url}/api/public/scores").to_return do |request|
+        scores.concat(JSON.parse(request.body))
+        { status: 202, body: '{"message":"Accepted"}', headers: { "Content-Type" => "application/json" } }
+      end
+
+      result = Langfuse.client.run_experiment(
+        name: "test", data: [{ input: "x" }], experiment_id: "shared & resumed", task: :input.to_proc,
+        evaluators: [->(**) { { name: "item", value: 1 } }],
+        run_evaluators: [->(**) { { name: "run", value: 1 } }]
+      )
+
+      expect(result.experiment_url).to end_with("baseline=shared%20%26%20resumed")
+      expect(scores.map { |score| score.slice("name", "datasetRunId") })
+        .to eq([{ "name" => "run", "datasetRunId" => "shared & resumed" }])
+      expect(scores.first).not_to have_key("traceId")
     end
 
     context "when dataset has no embedded items" do
@@ -2561,8 +2676,8 @@ RSpec.describe Langfuse::Client do
             status: 200, body: items_response.to_json,
             headers: { "Content-Type" => "application/json" }
           )
-        stub_request(:post, "#{base_url}/api/public/dataset-run-items")
-          .to_return(status: 200, body: "{}",
+        stub_request(:get, "#{base_url}/api/public/projects")
+          .to_return(status: 200, body: '{"data":[{"id":"project"}]}',
                      headers: { "Content-Type" => "application/json" })
         stub_request(:post, "#{base_url}/api/public/scores")
           .to_return(status: 202, body: '{"message":"Accepted"}',
@@ -2578,6 +2693,10 @@ RSpec.describe Langfuse::Client do
         result = client.run_experiment(name: "test", dataset_name: "evaluation-qa", task: task)
 
         expect(result.item_results.size).to eq(2)
+        expect(result.experiment_url).to eq(
+          "#{base_url}/project/project/experiments/results?baseline=#{result.experiment_id}"
+        )
+        expect(WebMock).not_to have_requested(:post, "#{base_url}/api/public/dataset-run-items")
         expect(called_with.size).to eq(2)
         expect(called_with).to all(be_a(Langfuse::DatasetItemClient))
         expect(called_with.map(&:id)).to eq(%w[item-1 item-2])

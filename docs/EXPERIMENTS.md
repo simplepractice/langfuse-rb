@@ -23,22 +23,11 @@ string keys and become `ExperimentItem` objects with `input`, `expected_output`,
 and `metadata`. Nested local data keeps its original keys. Server-fetched JSON
 uses string keys. `data:` can also contain `DatasetItemClient` objects.
 
-For a managed dataset:
+For a hosted dataset, pass `dataset_name:` or call `dataset.run_experiment`
+on a loaded dataset. To exclude archived items, pass `data: dataset.items.select(&:active?)`.
 
-```ruby
-result = Langfuse.client.run_experiment(
-  name: "qa-v1", dataset_name: "qa-eval",
-  task: ->(item) { answer_question(item.input.fetch("question")) }
-)
-```
-
-`answer_question` is an application method. If a dataset is already loaded, use
-`dataset.run_experiment(name:, task:, ...)` to run its current `items`.
-The runner does not filter archived items; pass `data: dataset.items.select(&:active?)`
-when only active items should run.
-
-Optional arguments are `description:`, `metadata:`, `run_name:`, `evaluators:`, and
-`run_evaluators:`. The default run name is `"name - timestamp"`.
+Set `description:` and `metadata:` to describe the run. The default `run_name:`
+combines the experiment name and a timestamp.
 
 ## Evaluators
 
@@ -57,7 +46,7 @@ Langfuse::Evaluation.new(
 Evaluation types are `:numeric`, `:boolean`, and `:categorical`. Text notes and
 corrections belong to the general [Scoring](SCORING.md) API.
 
-Run evaluators receive all results through `item_results:`:
+Use `run_evaluators: [completion_rate]` to score the run.
 
 ```ruby
 completion_rate = lambda do |item_results:|
@@ -67,39 +56,50 @@ completion_rate = lambda do |item_results:|
 end
 ```
 
-Pass this callable in `run_evaluators: [completion_rate]`. Run-level scores are
-persisted only when a dataset run ID is available. Local-data run evaluations are
-returned but are not persisted as dataset-run scores.
+Run scores belong to the experiment. [Trace sampling](SCORING.md#sampling)
+applies only to item scores.
 
 ## Results and Failures
 
 | Object | Fields and methods |
 | --- | --- |
-| `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `dataset_run_id`, `dataset_run_url` |
-| `ItemResult` | `item`, `output`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
+| `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `experiment_url`, `dataset_run_id`, `dataset_run_url` |
+| `ItemResult` | `item`, `output`, `experiment_id`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
 
-`result.successes` and `result.failures` group items by task error, not by evaluation
-score or confirmed persistence. `result.format(include_item_results: true)` adds
-per-item detail to the summary.
+A task exception sets `ItemResult#error` and the next item runs.
+`result.failures` and `result.successes` reflect task errors only. The SDK logs
+evaluator and score delivery failures. Check stored scores to confirm delivery.
 
-A task exception is recorded on its `ItemResult`; later items continue. Exceptions
-raised by evaluator calls, score delivery failures, and dataset-link failures are
-logged. They do not by themselves mark a task result as failed. Invalid evaluation
-hashes returned by item evaluators can raise during normalization. Validate evaluator
-return values and inspect API readback when persistence is required.
+## Resume and Read Results
+
+Reuse `run_name:` in the same project and hosted dataset to append results.
+Local runs get a new ID each time. Pass a nonblank `experiment_id:` to share
+a run across workers or retry failed items. Each call runs every item you pass.
+
+Each hosted dataset and the local rows form separate experiments by default.
+For mixed inputs, `result.experiment_id` and run evaluators use the first
+hosted dataset. Pass one explicit ID to score all items in the call together.
+
+```ruby
+client = Langfuse.client
+since = Time.now.utc - 3600
+id = result.experiment_id
+runs = client.list_experiments(from_start_time: since, id: id, fields: "core,scores")
+items = client.list_experiment_items(
+  from_start_time: since, experiment_id: id, fields: "core,io,scores"
+)
+```
+
+Both methods return one page. Pass `from_start_time:` (inclusive) and optionally
+`to_start_time:` (exclusive) as `Time`, `DateTime` or an ISO 8601 timestamp with
+a time zone. For the next page, pass `page.dig("meta", "cursor")` as `cursor:`
+with the same filters. Results may take time to appear.
+
+If project lookup fails, the SDK returns no URL and generates a fresh ID unless
+you supplied one. Use the returned ID to continue that experiment.
 
 ## Langfuse v4 Attribution
 
-The item root and its children share the experiment ID, run name, item ID, item
-root observation ID, experiment and item metadata, and `sdk-experiment` environment.
-Expected output and run description stay on the root. Item scores target both the
-trace and item root observation.
-
-Experiment and item metadata use the configured [metadata encoding](METADATA.md).
-The default preserves legacy attributes; `:json` uses the same object format as
-observation and trace metadata, with the same creation and export masking hooks.
-
-A dataset-backed run uses the first resolved server run ID. If its first link fails,
-it keeps a generated fallback experiment ID; `dataset_run_id` and `dataset_run_url`
-remain `nil`. Local-data runs use one generated experiment ID and input-derived item
-IDs. Use [Data Access](DATA_ACCESS.md) to verify stored observations and scores.
+Enable tracing to see experiment items in Langfuse. For hosted runs,
+`dataset_run_id` and `dataset_run_url` mirror the experiment ID and URL.
+[Legacy dataset run methods](DATASETS.md#manage-runs) only show explicit links.

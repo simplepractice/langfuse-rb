@@ -32,7 +32,8 @@ Gem::Specification.new do |spec|
   # Faraday 2.14.4 adds JSON 3 compatibility and includes the fixes for CVE-2026-33637 and CVE-2026-54297.
   # This drops Faraday 1.x support; Faraday 2.x needs Ruby >= 3.0, satisfied by our >= 3.2.0 floor.
   spec.add_dependency "faraday", ">= 2.14.4", "< 3"
-  spec.add_dependency "faraday-retry", ">= 1.0", "< 3.0"
+  # Scan retries use header_parser_block to bound Retry-After delays.
+  spec.add_dependency "faraday-retry", ">= 2.2.0", "< 3.0"
   spec.add_dependency "mustache", "~> 1.1"
   # json is used directly at runtime (api_client, read_api, score_client) and was only
   # constrained transitively via faraday. Declared explicitly with a >= 2.19.9 floor so

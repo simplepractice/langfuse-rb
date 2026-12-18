@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "delegate"
+
 RSpec.describe Langfuse::ReadApi do
   let(:base_url) { "https://cloud.langfuse.com" }
   let(:api_client) do
@@ -9,6 +11,15 @@ RSpec.describe Langfuse::ReadApi do
       base_url: base_url,
       timeout: 10
     )
+  end
+
+  let(:client) do
+    config = Langfuse::Config.new do |c|
+      c.public_key = "pk_test_123"
+      c.secret_key = "sk_test_456"
+      c.base_url = base_url
+    end
+    Langfuse::Client.new(config)
   end
 
   let(:from_time) { Time.utc(2026, 7, 1, 0, 0, 0) }
@@ -48,6 +59,20 @@ RSpec.describe Langfuse::ReadApi do
         result = api_client.list_observations(from_start_time: from_time, to_start_time: to_time)
         expect(result["data"].size).to eq(2)
         expect(result.dig("meta", "cursor")).to eq("bmV4dC1wYWdl")
+      end
+
+      it "preserves subsecond bounds from times and time wrappers across pages and single reads" do
+        bounds = { from_start_time: from_time + Rational(123_456, 1_000_000),
+                   to_start_time: SimpleDelegator.new(from_time + Rational(654_321, 1_000_000)) }
+        query = { fromStartTime: "2026-07-01T00:00:00.123456Z", toStartTime: "2026-07-01T00:00:00.654321Z" }
+        path = "/api/public/v2/observations"
+        stub_json_get(path, query: query, body: observations_response)
+        stub_json_get(path, query: query.merge(limit: 50), body: observations_response)
+        stub_json_get(path, query: query.merge(limit: 50, cursor: "bmV4dC1wYWdl"), body: { data: [], meta: {} })
+
+        expect(api_client.list_observations(**bounds)).to eq(observations_response)
+        pages = api_client.each_observation_page(**bounds).to_a
+        expect(pages.map { |page| page.fetch("data").size }).to eq([2, 0])
       end
 
       it "serializes Time bounds to ISO 8601" do
@@ -424,16 +449,254 @@ RSpec.describe Langfuse::ReadApi do
     end
   end
 
-  describe "Client delegation" do
-    let(:config) do
-      Langfuse::Config.new do |c|
-        c.public_key = "pk_test_123"
-        c.secret_key = "sk_test_456"
-        c.base_url = base_url
+  describe "#each_observation_page" do
+    def stub_page(cursor:, limit:, ids:, next_cursor: nil)
+      stub_json_get(
+        "/api/public/v2/observations",
+        query: { traceId: "trace", fields: "core", limit: limit.to_s, cursor: cursor }.compact,
+        body: { data: ids.map { |id| { id: id } }, meta: { cursor: next_cursor }.compact }
+      )
+    end
+
+    # The retry middleware sleeps between attempts; record the waits instead of sleeping.
+    def record_scan_waits
+      retry_middleware = client.api_client.send(:scan_connection).app.app
+      expect(retry_middleware).to be_a(Faraday::Retry::Middleware)
+      [].tap { |waits| allow(retry_middleware).to receive(:sleep) { |seconds| waits << seconds } }
+    end
+
+    it "yields short and empty pages until the cursor is absent" do
+      stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
+      stub_page(cursor: "a", limit: 50, ids: [], next_cursor: "b")
+      stub_page(cursor: "b", limit: 50, ids: [2])
+
+      pages = []
+      client.each_observation_page(trace_id: "trace", fields: "core") { |page| pages << page }
+      expect(pages.map { |page| page["data"].size }).to eq([1, 0, 1])
+    end
+
+    it "rejects malformed pages before yielding with or without a row budget" do
+      invalid = [{}, { data: nil }, { data: Array.new(51) }, { data: [], meta: [] }, { data: [], meta: { cursor: 42 } }]
+      invalid.each do |body|
+        stub_json_get("/api/public/v2/observations", query: { traceId: "trace", limit: "50" }, body: body)
+        [nil, 50].each do |budget|
+          pages = client.each_observation_page(trace_id: "trace", max_items: budget)
+          expect { pages.next }.to raise_error(Langfuse::ApiError, /observation page/i)
+        end
       end
     end
-    let(:client) { Langfuse::Client.new(config) }
 
+    it "fetches only the first matching page when chained lazily" do
+      stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
+      scan = client.each_observation_page(trace_id: "trace", fields: "core")
+      expect(scan.lazy.select { |page| page["data"].any? }.first["data"]).to eq([{ "id" => 1 }])
+      expect(a_request(:get, %r{/observations})).to have_been_made.once
+    end
+
+    it "rejects a repeated continuation cursor instead of retrying an empty page indefinitely" do
+      stub_page(cursor: nil, limit: 2, ids: [1], next_cursor: "a")
+      stub_page(cursor: "a", limit: 1, ids: [], next_cursor: "a")
+      pages = client.each_observation_page(trace_id: "trace", fields: "core", limit: 2, max_items: 2)
+
+      expect(pages.next["data"]).to eq([{ "id" => 1 }])
+      expect { pages.next }.to raise_error(Langfuse::ApiError, /cursor/)
+      expect(a_request(:get, %r{/observations})).to have_been_made.twice
+    end
+
+    it "requests only the remaining rows and resumes from the unmodified cursor" do
+      stub_page(cursor: "start", limit: 2, ids: [1, 2], next_cursor: "a")
+      stub_page(cursor: "a", limit: 1, ids: [], next_cursor: "b")
+      stub_page(cursor: "b", limit: 1, ids: [3], next_cursor: "c")
+      scan = client.each_observation_page(trace_id: "trace", fields: "core", limit: 2, max_items: 3, cursor: "start")
+      expect(scan).to be_an(Enumerator)
+      expect(a_request(:get, %r{/observations})).not_to have_been_made
+      pages = scan.to_a
+      expect(pages.flat_map { |page| page["data"] }.map { |row| row["id"] }).to eq([1, 2, 3])
+      cursor = pages.last.dig("meta", "cursor")
+      expect(cursor).to eq("c")
+
+      stub_page(cursor: "c", limit: 50, ids: [4], next_cursor: "")
+      resumed = client.each_observation_page(trace_id: "trace", fields: "core", cursor: cursor)
+      expect(resumed.to_a.last["data"]).to eq([{ "id" => 4 }])
+    end
+
+    it "sets the read timeout per request, keeps the client connect timeout and leaves the connections unchanged" do
+      stub_page(cursor: nil, limit: 50, ids: [1])
+      connections = [client.api_client.connection, client.api_client.send(:scan_connection)]
+      original = connections.map { |connection| connection.options.timeout }
+      timeouts = []
+      connections.each do |connection|
+        allow(connection).to receive(:run_request).and_wrap_original do |method, *args, &block|
+          method.call(*args) do |request|
+            block.call(request)
+            timeouts << [request.options.timeout, request.options.open_timeout]
+          end
+        end
+      end
+      client.each_observation_page(trace_id: "trace", fields: "core").first
+      client.each_observation_page(trace_id: "trace", fields: "core", timeout: 2.5).first
+      client.each_observation_page(trace_id: "trace", fields: "core", timeout: nil).first
+      client.list_observations(trace_id: "trace", fields: "core", limit: 50)
+      default = client.config.timeout
+      # A nil open timeout falls back to the request timeout in the adapter.
+      expect(timeouts).to eq([[60, default], [2.5, default], [default, nil], [default, nil]])
+      expect(connections.map { |connection| connection.options.timeout }).to eq(original)
+    end
+
+    it "sends a timed-out page once and leaves other retries unchanged" do
+      slow = { query: hash_including(traceId: "slow") }
+      timed_out = stub_request(:get, %r{/v2/observations}).with(slow).to_raise(Net::ReadTimeout)
+      [{}, { timeout: nil }].each do |options|
+        expect { client.each_observation_page(trace_id: "slow", **options).to_a }
+          .to raise_error(Langfuse::ApiError, /HTTP request failed/)
+      end
+      expect { client.list_observations(trace_id: "slow", timeout: 2) }.to raise_error(Langfuse::ApiError)
+      expect(timed_out).to have_been_made.times(3)
+
+      expect { client.list_observations(trace_id: "slow") }.to raise_error(Langfuse::ApiError)
+      expect { client.list_observations(trace_id: "slow", timeout: nil) }.to raise_error(Langfuse::ApiError)
+      expect(timed_out).to have_been_made.times(9)
+    end
+
+    it "retries a scan page after a connect timeout and other connection failures" do
+      waits = record_scan_waits
+      scan = ->(trace_id) { client.each_observation_page(trace_id: trace_id).to_a }
+      attempts = { Net::OpenTimeout => 3, Errno::ECONNREFUSED => 3, Errno::ECONNRESET => 3, Net::ReadTimeout => 1 }
+      attempts.each do |error, expected|
+        stub = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: error.name))
+                                                       .to_raise(error)
+        expect { scan.call(error.name) }.to raise_error(Langfuse::ApiError, /HTTP request failed/)
+        expect(stub).to have_been_made.times(expected)
+      end
+      expect(waits.size).to eq(6)
+
+      plain = stub_request(:get, %r{/v2/observations}).with(query: { traceId: "plain" }).to_raise(Net::OpenTimeout)
+      expect { client.list_observations(trace_id: "plain") }.to raise_error(Langfuse::ApiError)
+      expect(plain).to have_been_made.times(3)
+    end
+
+    it "retries 429, 503 and 504 scan pages and then continues the scan" do
+      waits = record_scan_waits
+      [429, 503, 504].each do |status|
+        failing = { status: status, body: "{}", headers: { "Content-Type" => "application/json" } }
+        page = { status: 200, body: { data: [{ id: status }], meta: {} }.to_json, headers: failing[:headers] }
+        stub = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: status.to_s))
+                                                       .to_return(failing, failing, page)
+        expect(client.each_observation_page(trace_id: status.to_s).to_a.dig(0, "data", 0, "id")).to eq(status)
+        expect(stub).to have_been_made.times(3)
+      end
+      expect(waits.size).to eq(6)
+      expect(waits.each_slice(2)).to all(match([be_between(1, 1.2), be_between(2, 2.2)]))
+    end
+
+    it "waits for Retry-After on a rate-limited scan page, up to 60 seconds" do
+      waits = record_scan_waits
+      date = (Time.now + 30).httpdate
+      { "7" => 7, "600" => 60, date => be_between(25, 30), "soon" => be_between(1, 1.2) }.each do |header, expected|
+        limited = { status: 429, body: "{}", headers: { "Retry-After" => header } }
+        page = { status: 200, body: { data: [] }.to_json, headers: { "Content-Type" => "application/json" } }
+        stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: header))
+                                                .to_return(limited, page)
+        expect(client.list_observations(trace_id: header, timeout: 5)).to eq("data" => [])
+        expect(waits.pop).to match(expected)
+      end
+    end
+
+    it "raises the status error after two retries of a scan page" do
+      waits = record_scan_waits
+      limited = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "limited"))
+                                                        .to_return(status: 429, body: { message: "slow down" }.to_json,
+                                                                   headers: { "Retry-After" => "5",
+                                                                              "Content-Type" => "application/json" })
+      expect { client.each_observation_page(trace_id: "limited").to_a }
+        .to raise_error(Langfuse::ApiError, /429.*slow down/)
+      expect(limited).to have_been_made.times(3)
+      expect(waits).to eq([5, 5])
+
+      invalid = stub_request(:get, %r{/v2/observations}).with(query: hash_including(traceId: "invalid"))
+                                                        .to_return(status: 400, body: "{}")
+      expect { client.each_observation_page(trace_id: "invalid").to_a }.to raise_error(Langfuse::ApiError, /400/)
+      expect(invalid).to have_been_made.once
+    end
+
+    it "leaves status handling of requests without a timeout unchanged" do
+      waits = record_scan_waits
+      busy = stub_request(:get, %r{/api/public/(v2/observations|v3/scores)})
+             .to_return(status: 429, body: "{}", headers: { "Retry-After" => "1" })
+      expect { client.list_observations(trace_id: "busy") }.to raise_error(Langfuse::ApiError, /429/)
+      expect { client.list_observations(trace_id: "busy", timeout: nil) }.to raise_error(Langfuse::ApiError, /429/)
+      expect { client.list_scores(limit: 1) }.to raise_error(Langfuse::ApiError, /429/)
+      expect(busy).to have_been_made.times(3)
+      expect(waits).to be_empty
+    end
+
+    it "rejects invalid request timeouts before fetching single pages or scans" do
+      [0, -1, "60", false, Float::NAN, Float::INFINITY, Complex(1, 1)].each do |timeout|
+        expect { client.list_observations(trace_id: "trace", timeout: timeout) }
+          .to raise_error(ArgumentError, /timeout/)
+        expect { client.each_observation_page(trace_id: "trace", timeout: timeout) }
+          .to raise_error(ArgumentError, /timeout/)
+      end
+    end
+
+    it "treats an empty starting cursor as the first page" do
+      stub_page(cursor: nil, limit: 50, ids: [1])
+      expect(client.each_observation_page(trace_id: "trace", fields: "core", cursor: "").to_a.size).to eq(1)
+      expect(a_request(:get, %r{/observations}).with(query: hash_including("cursor"))).not_to have_been_made
+    end
+
+    it "validates scan filters independently of wrappers on the single-page method" do
+      allow(client.api_client).to receive(:list_observations).and_call_original
+      stub_page(cursor: nil, limit: 50, ids: [1])
+
+      pages = client.each_observation_page(trace_id: "trace", fields: "core")
+      expect(pages.first["data"]).to eq([{ "id" => 1 }])
+      expect { client.each_observation_page(trace_id: "trace", bogus: 1) }.to raise_error(ArgumentError, /bogus/)
+    end
+
+    it "rejects missing bounds and unknown filters before returning an Enumerator" do
+      expect { client.each_observation_page }.to raise_error(ArgumentError, /from_start_time/)
+      expect { client.each_observation_page(from_start_time: from_time) }.to raise_error(ArgumentError, /to_start_time/)
+      expect { client.each_observation_page(trace_id: "trace", bogus: 1, max_items: 0) }
+        .to raise_error(ArgumentError, "unknown keyword: :bogus")
+      expect { client.each_observation_page(trace_id: "trace", bogus: 1, other: 2) { nil } }
+        .to raise_error(ArgumentError, "unknown keywords: :bogus, :other")
+      expect(a_request(:get, %r{/observations})).not_to have_been_made
+    end
+
+    it "validates query bounds without fetching when the budget is zero" do
+      expect(client.each_observation_page(trace_id: "trace", max_items: 0).to_a).to be_empty
+      expect(client.each_observation_page(from_start_time: from_time, to_start_time: to_time, max_items: 0).to_a)
+        .to be_empty
+      expect { client.each_observation_page(max_items: 0) }.to raise_error(ArgumentError, /from_start_time/)
+      expect { client.each_observation_page(from_start_time: from_time, max_items: 0) { nil } }
+        .to raise_error(ArgumentError, /to_start_time/)
+      expect(a_request(:get, %r{/observations})).not_to have_been_made
+    end
+
+    it "rejects unbounded scans and invalid options" do
+      expect { client.each_observation_page }.to raise_error(ArgumentError, /from_start_time/)
+      [{ limit: 0 }, { limit: 1001 }, { max_items: -1 }, { max_items: 0.5 }].each do |options|
+        expect { client.each_observation_page(trace_id: "trace", **options) }.to raise_error(ArgumentError)
+      end
+    end
+
+    it "propagates a later fetch error after yielding earlier pages" do
+      stub_page(cursor: nil, limit: 50, ids: [1], next_cursor: "a")
+      stub_json_get("/api/public/v2/observations",
+                    query: { traceId: "trace", fields: "core", limit: "50", cursor: "a" }, body: {}, status: 401)
+      pages = client.each_observation_page(trace_id: "trace", fields: "core")
+      first = pages.next
+      expect(first["data"].size).to eq(1)
+      expect { pages.next }.to raise_error(Langfuse::UnauthorizedError)
+
+      stub_page(cursor: "a", limit: 50, ids: [2])
+      resumed = client.each_observation_page(trace_id: "trace", fields: "core", cursor: first.dig("meta", "cursor"))
+      expect(resumed.next["data"]).to eq([{ "id" => 2 }])
+    end
+  end
+
+  describe "Client delegation" do
     before do
       stub_request(:get, %r{#{base_url}/api/public/(v2/observations|v2/metrics|v3/scores)})
         .to_return(

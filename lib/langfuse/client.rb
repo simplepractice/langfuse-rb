@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
+require "concurrent/atomic/atomic_reference"
 require "forwardable"
+require_relative "fork_safety"
+require_relative "project_urls"
 
 module Langfuse
   # Main client for Langfuse SDK
@@ -22,6 +25,11 @@ module Langfuse
   # rubocop:disable Metrics/ClassLength
   class Client
     extend Forwardable
+    include ProjectUrls
+
+    # Distinct completed lookups let waiters share even a nil result.
+    ProjectLookup = Data.define(:id)
+    private_constant :ProjectLookup
 
     # @return [Integer] Default page size when fetching all dataset items
     DATASET_ITEMS_PAGE_SIZE = 50
@@ -50,8 +58,11 @@ module Langfuse
     # @!method list_traces(**options)
     # @!method get_trace(id)
     # @!method list_observations(**options)
+    # @!method each_observation_page(**options)
     # @!method query_metrics(query:)
     # @!method list_scores(**options)
+    # @!method list_experiments(**options)
+    # @!method list_experiment_items(**options)
     # @!method list_datasets(page: nil, limit: nil)
     # @!method get_dataset_run(dataset_name:, run_name:)
     # @!method create_dataset_run_item(**)
@@ -66,8 +77,11 @@ module Langfuse
                    :list_traces,
                    :get_trace,
                    :list_observations,
+                   :each_observation_page,
                    :query_metrics,
                    :list_scores,
+                   :list_experiments,
+                   :list_experiment_items,
                    :list_datasets,
                    :get_dataset_run,
                    :create_dataset_run_item
@@ -78,12 +92,9 @@ module Langfuse
     # @return [Client]
     def initialize(config)
       @config = config
-      @api_client_mutex = Mutex.new
-      @score_client_mutex = Mutex.new
-      @project_id = nil
-      # One-shot lookup: avoids repeated blocking API calls in URL helpers
-      # (trace_url, dataset_url, dataset_run_url) when the project endpoint is down.
-      @project_id_fetched = false
+      initialize_mutexes
+      # URL helpers can read the last completed lookup during an experiment retry.
+      @project_lookup = Concurrent::AtomicReference.new
       if telemetry_enabled?
         config.validate!
         @api_client = build_api_client
@@ -91,6 +102,7 @@ module Langfuse
       else
         config.validate_telemetry_disabled!
       end
+      ForkSafety.register(self)
     end
 
     # Fetch a prompt and return the appropriate client
@@ -308,40 +320,20 @@ module Langfuse
     # Fetches the project ID from the API on first access and caches it.
     # Returns nil if the API call fails (URL generation is non-critical).
     #
+    # @param retry_if_missing [Boolean] Retry a failed or empty lookup once for this call
     # @return [String, nil] The Langfuse project ID
-    def project_id
-      return @project_id if @project_id_fetched
+    def project_id(retry_if_missing: false)
+      previous = @project_lookup.get
+      return previous.id if previous && (previous.id || !retry_if_missing)
 
-      fetch_project_id
-    end
+      @project_id_mutex.synchronize do
+        current = @project_lookup.get
+        return current.id unless current.equal?(previous)
 
-    # Generate URL for viewing a trace in Langfuse UI
-    #
-    # @param trace_id [String] The trace ID (hex-encoded, 32 characters)
-    # @return [String, nil] URL to view the trace, or nil if project ID unavailable
-    #
-    # @example
-    #   url = client.trace_url("abc123...")
-    #   puts "View trace at: #{url}"
-    def trace_url(trace_id)
-      project_url("traces/#{trace_id}")
-    end
-
-    # Generate URL for viewing a dataset in Langfuse UI
-    #
-    # @param dataset_id [String] The dataset ID
-    # @return [String, nil] URL to view the dataset, or nil if project ID unavailable
-    def dataset_url(dataset_id)
-      project_url("datasets/#{dataset_id}")
-    end
-
-    # Generate URL for viewing a dataset run in Langfuse UI
-    #
-    # @param dataset_id [String] The dataset ID
-    # @param dataset_run_id [String] The dataset run ID
-    # @return [String, nil] URL to view the dataset run, or nil if project ID unavailable
-    def dataset_run_url(dataset_id:, dataset_run_id:)
-      project_url("datasets/#{dataset_id}/runs/#{dataset_run_id}")
+        id = fetch_project_id
+        @project_lookup.set(ProjectLookup.new(id))
+        id
+      end
     end
 
     # Create a score event and queue it for batching
@@ -524,20 +516,27 @@ module Langfuse
     # @param name [String] Dataset name (required)
     # @param description [String, nil] Optional description
     # @param metadata [Hash, nil] Optional metadata hash
+    # @param input_schema [Hash, nil] JSON Schema for item inputs
+    # @param expected_output_schema [Hash, nil] JSON Schema for expected outputs
     # @return [DatasetClient] The created dataset client
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
     # @example
     #   dataset = client.create_dataset(name: "my-dataset", description: "QA evaluation set")
-    def create_dataset(name:, description: nil, metadata: nil)
-      data = api_client.create_dataset(name: name, description: description, metadata: metadata)
+    def create_dataset(name:, description: nil, metadata: nil, input_schema: nil, expected_output_schema: nil)
+      data = api_client.create_dataset(
+        name: name, description: description, metadata: metadata,
+        input_schema: input_schema, expected_output_schema: expected_output_schema
+      )
       DatasetClient.new(data, client: self)
     end
 
     # Fetch a dataset by name
     #
     # @param name [String] Dataset name (supports folder paths like "evaluation/qa-dataset")
+    # @param version [Time, String, nil] Item snapshot as a Time or RFC 3339 timestamp with timezone
+    # @raise [ArgumentError] for an invalid or future version
     # @return [DatasetClient] The dataset client
     # @raise [NotFoundError] if the dataset is not found
     # @raise [UnauthorizedError] if authentication fails
@@ -545,9 +544,9 @@ module Langfuse
     #
     # @example
     #   dataset = client.get_dataset("my-dataset")
-    def get_dataset(name)
-      data = api_client.get_dataset(name)
-      DatasetClient.new(data, client: self)
+    def get_dataset(name, version: nil)
+      snapshot = DatasetVersion.select(version)
+      DatasetClient.new(api_client.get_dataset(name), client: self, version: snapshot)
     end
 
     # Create a new dataset item
@@ -608,6 +607,8 @@ module Langfuse
     # @param limit [Integer, nil] Optional limit per page
     # @param source_trace_id [String, nil] Filter by source trace ID
     # @param source_observation_id [String, nil] Filter by source observation ID
+    # @param version [Time, String, nil] Item snapshot as a Time or RFC 3339 timestamp with timezone
+    # @raise [ArgumentError] for an invalid or future version
     # @return [Array<DatasetItemClient>] Array of dataset item clients
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
@@ -615,8 +616,9 @@ module Langfuse
     # @example
     #   items = client.list_dataset_items(dataset_name: "my-dataset", limit: 50)
     def list_dataset_items(dataset_name:, page: nil, limit: nil,
-                           source_trace_id: nil, source_observation_id: nil)
-      filters = { dataset_name: dataset_name, source_trace_id: source_trace_id,
+                           source_trace_id: nil, source_observation_id: nil, version: nil)
+      snapshot = DatasetVersion.select(version)
+      filters = { dataset_name: dataset_name, version: snapshot, source_trace_id: source_trace_id,
                   source_observation_id: source_observation_id }
 
       items = if page
@@ -625,7 +627,7 @@ module Langfuse
                 fetch_all_dataset_items(limit: limit, **filters)
               end
 
-      items.map { |data| DatasetItemClient.new(data, client: self) }
+      items.map { |data| DatasetItemClient.new(data, client: self, dataset_version: snapshot) }
     end
 
     # Delete a dataset item by ID
@@ -683,23 +685,32 @@ module Langfuse
     #   :input/:expected_output or "input"/"expected_output"; also accepts DatasetItemClient
     #   objects, e.g. when called from {DatasetClient#run_experiment})
     # @param dataset_name [String, nil] Dataset name to fetch items from
+    # @param dataset_version [Time, String, nil] Item snapshot to fetch when using dataset_name.
+    #   With data:, an assertion that every dataset item was read at that snapshot. It never
+    #   assigns a version to an item; local rows are not versioned
     # @param task [Proc] Callable receiving a single argument (the item).
     #   The item is a {DatasetItemClient} (when using dataset_name:) or
     #   {ExperimentItem} (when using data:). Tracing is handled automatically;
     #   use {DatasetItemClient#run} for direct span access.
     # @param description [String, nil] Optional run description
     # @param evaluators [Array<Proc>] Item-level evaluators
-    # @param run_evaluators [Array<Proc>] Run-level evaluators
+    # @param run_evaluators [Array<Proc>] Evaluators for this call's primary experiment results
     # @param metadata [Hash, nil] Optional metadata
-    # @param run_name [String, nil] Explicit run name (defaults to "name - timestamp")
+    # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
+    # @param run_name [String, nil] Explicit run name (nil or "" defaults to "name - timestamp")
     # @return [ExperimentResult]
+    # @raise [ArgumentError] for invalid experiment IDs or data arguments
+    # @raise [ArgumentError] for an invalid or future dataset_version, or when a dataset item in data:
+    #   was read without a snapshot or at a different snapshot
     # rubocop:disable Metrics/ParameterLists
-    def run_experiment(name:, task:, data: nil, dataset_name: nil, description: nil,
-                       evaluators: [], run_evaluators: [], metadata: nil, run_name: nil)
+    def run_experiment(name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
+                       evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil)
       raise ArgumentError, "Provide either data: or dataset_name:, not both" if data && dataset_name
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
-      items = resolve_experiment_items(data, dataset_name)
+      ExperimentAttributes.validate_experiment_id!(experiment_id)
+      snapshot = DatasetVersion.select(dataset_version)
+      items = resolve_experiment_items(data, dataset_name, snapshot)
 
       ExperimentRunner.new(
         client: self,
@@ -710,12 +721,22 @@ module Langfuse
         run_evaluators: run_evaluators,
         metadata: metadata,
         description: description,
-        run_name: run_name
+        run_name: run_name,
+        experiment_id: experiment_id
       ).execute
     end
     # rubocop:enable Metrics/ParameterLists
 
     private
+
+    # A child keeps completed project lookups but must never wait on a parent thread.
+    # @api private
+    def initialize_mutexes
+      @api_client_mutex = Mutex.new
+      @score_client_mutex = Mutex.new
+      @project_id_mutex = Mutex.new
+    end
+    alias reset_after_fork initialize_mutexes
 
     def build_validated_api_client
       config.validate!
@@ -751,24 +772,15 @@ module Langfuse
 
     attr_reader :score_client
 
-    # Build a project-scoped URL, returning nil if project ID is unavailable
-    def project_url(path)
-      pid = project_id
-      return nil unless pid
-
-      "#{config.base_url}/project/#{pid}/#{path}"
-    end
-
-    # Fetch project ID from the API and cache it
+    # Fetch the project ID for a new lookup.
     #
     # @return [String, nil] the project ID, or nil on failure
     def fetch_project_id
       data = api_client.get_projects
-      @project_id = data.dig("data", 0, "id")
+      id = data.dig("data", 0, "id")
+      id if id.is_a?(String) && !id.strip.empty?
     rescue StandardError
       nil
-    ensure
-      @project_id_fetched = true
     end
 
     def fetch_dataset_items_page(page:, limit:, **filters)
@@ -807,10 +819,31 @@ module Langfuse
       records
     end
 
-    def resolve_experiment_items(data, dataset_name)
-      return data if data
+    def resolve_experiment_items(data, dataset_name, snapshot)
+      return list_dataset_items(dataset_name: dataset_name, version: snapshot) unless data
 
-      list_dataset_items(dataset_name: dataset_name)
+      data.each { |item| validate_item_snapshot!(item, snapshot) } if snapshot
+      data
+    end
+
+    # A recorded version must be provable: only an item that was read at a
+    # snapshot carries it. The JavaScript SDK labels any dataset item instead.
+    # @api private
+    def validate_item_snapshot!(item, snapshot)
+      return unless item.is_a?(DatasetItemClient)
+      return if DatasetVersion.same_snapshot?(item.dataset_version, snapshot)
+
+      requested = DatasetVersion.format(snapshot)
+      if item.dataset_version.nil?
+        raise ArgumentError,
+              "dataset_version #{requested} cannot be recorded for dataset item #{item.id} because the item " \
+              "was not read at a snapshot. Read the items with list_dataset_items(dataset_name:, version:) " \
+              "or get_dataset(name, version:).items, or omit dataset_version:."
+      end
+      raise ArgumentError,
+            "dataset_version #{requested} differs from the snapshot " \
+            "#{DatasetVersion.format(item.dataset_version)} that dataset item #{item.id} was read from. " \
+            "Omit dataset_version: to keep each item's own snapshot, or list the items again with that version."
     end
 
     def validate_fallback_usage!(fallback, type)

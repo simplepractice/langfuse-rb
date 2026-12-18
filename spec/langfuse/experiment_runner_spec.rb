@@ -8,7 +8,8 @@ RSpec.describe Langfuse::ExperimentRunner do
     allow(mock_client).to receive(:create_dataset_run_item)
     allow(mock_client).to receive(:create_score)
     allow(mock_client).to receive(:flush_scores)
-    allow(mock_client).to receive(:dataset_run_url)
+    allow(mock_client).to receive_messages(config: Langfuse.configuration, project_id: "project-1")
+    allow(mock_client).to receive(:experiment_url) { |id| "https://example.test/experiments/results?baseline=#{id}" }
     allow(Langfuse).to receive(:force_flush)
     allow(Langfuse.configuration).to receive(:logger).and_return(logger)
   end
@@ -66,6 +67,21 @@ RSpec.describe Langfuse::ExperimentRunner do
         result = runner.execute
 
         expect(result.run_name).to eq("custom-run")
+      end
+
+      it "falls back to the default run_name when given an empty string" do
+        result = described_class.new(
+          client: mock_client, name: "my-exp", items: items, task: ->(_) { "a" }, run_name: ""
+        ).execute
+
+        expect(result.run_name).to match(/\Amy-exp - \d{4}-\d{2}-\d{2}T/)
+      end
+
+      it "does not warn about identity for local data, even when the project lookup fails" do
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        described_class.new(client: mock_client, name: "my-exp", items: items, task: ->(_) { "a" }).execute
+
+        expect(logger).not_to have_received(:warn)
       end
 
       it "passes description through to ExperimentResult" do
@@ -190,131 +206,160 @@ RSpec.describe Langfuse::ExperimentRunner do
         ]
       end
 
-      it "links dataset items via create_dataset_run_item with run_name" do
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }, run_name: "ds-exp - 2025-01-01T00:00:00Z"
-        )
-        runner.execute
+      it "reuses the cross-SDK identity for the same project, dataset and run name without legacy links" do
+        options = { client: mock_client, name: "test", items: dataset_items, task: ->(_) { "ok" } }
+        result = described_class.new(**options, run_name: "nightly").execute
+        repeated = described_class.new(**options, run_name: "nightly").execute
+        different = described_class.new(**options, run_name: "weekly").execute
 
-        expect(mock_client).to have_received(:create_dataset_run_item).twice
-        expect(mock_client).to have_received(:create_dataset_run_item).with(
-          hash_including(dataset_item_id: "item-1", run_name: "ds-exp - 2025-01-01T00:00:00Z")
-        )
-        expect(mock_client).to have_received(:create_dataset_run_item).with(
-          hash_including(dataset_item_id: "item-2", run_name: "ds-exp - 2025-01-01T00:00:00Z")
-        )
+        expect(result.experiment_id).to eq("b35f68e203c1032e")
+        expect(repeated.experiment_id).to eq(result.experiment_id)
+        expect(different.experiment_id).not_to eq(result.experiment_id)
+        expect(result.dataset_run_id).to eq(result.experiment_id)
+        expect(result.dataset_run_url).to eq(result.experiment_url)
+        expect(result.experiment_url).to end_with("baseline=b35f68e203c1032e")
+        expect(mock_client).not_to have_received(:create_dataset_run_item)
       end
 
-      it "passes description as run_description" do
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }, description: "test run desc"
-        )
-        runner.execute
-
-        expect(mock_client).to have_received(:create_dataset_run_item).with(
-          hash_including(run_description: "test run desc")
-        ).twice
+      it "uses one generated ID when the project lookup fails" do
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        ids = []
+        result = described_class.new(
+          client: mock_client, name: "quality", items: dataset_items,
+          task: ->(_) { ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"] }
+        ).execute
+        expect(result.experiment_id).to match(/\A[0-9a-f]{16}\z/)
+        expect(ids).to eq([result.experiment_id, result.experiment_id])
+        expect(result.experiment_url).to be_nil
+        expect(logger).to have_received(:warn).with(/project ID.*random experiment ID for run 'quality - /).once
       end
 
-      it "passes observation_id in dataset run item linking" do
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }
-        )
-        runner.execute
+      it "stays quiet about identity when the lookup succeeds, an ID is supplied, or tracing is off" do
+        options = { client: mock_client, name: "quality", items: dataset_items, task: ->(_) { "ok" } }
+        described_class.new(**options).execute
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        described_class.new(**options, experiment_id: "shared").execute
+        disabled = Langfuse::Config.new.tap { |config| config.tracing_enabled = false }
+        allow(mock_client).to receive(:config).and_return(disabled)
+        described_class.new(**options).execute
 
-        expect(mock_client).to have_received(:create_dataset_run_item).with(
-          hash_including(observation_id: a_string_matching(/\A[0-9a-f]{16}\z/))
-        ).twice
+        expect(logger).not_to have_received(:warn)
       end
 
-      it "passes metadata in dataset run item linking" do
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }, metadata: { env: "test" }
-        )
-        runner.execute
+      it "returns every fallback ID so a failed secondary group can resume independently" do
+        allow(mock_client).to receive_messages(project_id: nil, experiment_url: nil)
+        other = Langfuse::DatasetItemClient.new({ "id" => "item-3", "datasetId" => "ds-2" })
+        ids = []
+        result = described_class.new(
+          client: mock_client, name: "quality", items: [dataset_items.first, other, { input: "local" }],
+          task: lambda { |item|
+            ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"]
+            raise "retry" if item == other
+          }
+        ).execute
 
-        expect(mock_client).to have_received(:create_dataset_run_item).with(
-          hash_including(metadata: { env: "test" })
-        ).twice
+        expect(ids.uniq.size).to eq(3)
+        expect(result.experiment_id).to eq(ids.first)
+        expect(result.item_results.map(&:experiment_id)).to eq(ids)
+        failed = result.failures.fetch(0)
+        resumed = described_class.new(
+          client: mock_client, name: "quality", items: [failed.item], experiment_id: failed.experiment_id,
+          task: ->(_) { OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"] }
+        ).execute
+        expect(resumed.successes.first.output).to eq(ids[1])
       end
 
-      it "captures dataset_run_id from linking response" do
-        allow(mock_client).to receive(:create_dataset_run_item)
-          .and_return({ "datasetRunId" => "run-abc-123" })
-
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }
-        )
-        result = runner.execute
-
-        expect(result.dataset_run_id).to eq("run-abc-123")
+      it "assigns each dataset its own identity and uses the first for the result" do
+        other = Langfuse::DatasetItemClient.new({ "id" => "item-3", "datasetId" => "ds-2" })
+        ids = []
+        result = described_class.new(
+          client: mock_client, name: "quality", items: [dataset_items.first, other],
+          task: ->(_) { ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"] }
+        ).execute
+        expect(ids.uniq.size).to eq(2)
+        expect(result.experiment_id).to eq(ids.first)
+        expect(logger).to have_received(:warn).with(/2 groups.*separate experiment.*dataset ds-1/).once
       end
 
-      it "populates dataset_run_url on the result" do
-        allow(mock_client).to receive(:create_dataset_run_item)
-          .and_return({ "datasetRunId" => "run-abc-123" })
-        allow(mock_client).to receive(:dataset_run_url)
-          .with(dataset_id: "ds-1", dataset_run_id: "run-abc-123")
-          .and_return("https://cloud.langfuse.com/project/proj-1/datasets/ds-1/runs/run-abc-123")
+      it "keeps local and unidentified rows separate from hosted items unless an ID is supplied" do
+        mixed = [{ input: "local" }, dataset_items.first, Langfuse::DatasetItemClient.new({ "id" => "unknown" })]
+        ids = []
+        options = {
+          client: mock_client, name: "quality", items: mixed, run_name: "nightly",
+          task: ->(_) { ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"] }
+        }
+        result = described_class.new(**options).execute
+        expect(result.experiment_id).to eq("b35f68e203c1032e")
+        expect(ids[1]).to eq(result.experiment_id)
+        expect(ids.first).to eq(ids.last)
+        expect(ids.first).not_to eq(result.experiment_id)
+        expect(logger).to have_received(:warn).with(/2 groups.*run evaluator scores.*dataset ds-1/).once
 
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }
-        )
-        result = runner.execute
-
-        expect(result.dataset_run_url).to eq(
-          "https://cloud.langfuse.com/project/proj-1/datasets/ds-1/runs/run-abc-123"
-        )
+        ids.clear
+        described_class.new(**options, experiment_id: "shared").execute
+        expect(ids).to eq(%w[shared shared shared])
+        expect(logger).to have_received(:warn).once
       end
 
-      it "sets dataset_run_url to nil when no dataset_run_id" do
-        allow(mock_client).to receive(:create_dataset_run_item)
-          .and_return({})
+      it "scores only rows that share the result identity, including all rows for an explicit ID" do
+        other = Langfuse::DatasetItemClient.new({ "id" => "other", "datasetId" => "ds-2" })
+        options = {
+          client: mock_client, name: "quality", run_name: "nightly", task: :input.to_proc,
+          items: [{ input: "local" }, dataset_items.first, other, dataset_items.last],
+          run_evaluators: [->(item_results:) { { name: "rows", value: item_results.size } }]
+        }
 
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: dataset_items,
-          task: ->(_) { "a" }
-        )
-        result = runner.execute
+        result = described_class.new(**options).execute
+        expect(result.item_results.size).to eq(4)
+        expect(result.run_evaluations.first.value).to eq(2)
+        expect(mock_client).to have_received(:create_score)
+          .with(hash_including(dataset_run_id: result.experiment_id, value: 2))
 
-        expect(result.dataset_run_url).to be_nil
+        shared = described_class.new(**options, experiment_id: "shared").execute
+        expect(shared.run_evaluations.first.value).to eq(4)
+        expect(mock_client).to have_received(:create_score).with(hash_including(dataset_run_id: "shared", value: 4))
       end
 
-      it "uses dataset_id from the link that establishes the run identity" do
-        items = [
-          Langfuse::DatasetItemClient.new(
-            { "id" => "item-1", "datasetId" => "ds-1",
-              "input" => { "q" => "x" }, "expectedOutput" => "ax" },
-            client: mock_client
-          ),
-          Langfuse::DatasetItemClient.new(
-            { "id" => "item-2", "datasetId" => "ds-1",
-              "input" => { "q" => "y" }, "expectedOutput" => "ay" },
-            client: mock_client
-          )
-        ]
+      it "keeps stable hosted score subjects when only OpenTelemetry is disabled" do
+        ENV["OTEL_SDK_DISABLED"] = "true"
+        config = Langfuse::Config.new
+        allow(mock_client).to receive(:config).and_return(config)
+        allow(Langfuse).to receive(:configuration).and_return(config)
+        options = {
+          client: mock_client, name: "quality", items: dataset_items, task: :input.to_proc, run_name: "nightly",
+          run_evaluators: [->(**) { { name: "completed", value: 2 } }]
+        }
+        results = Array.new(2) { described_class.new(**options).execute }
+        expect(results.map(&:experiment_id)).to eq(%w[b35f68e203c1032e b35f68e203c1032e])
+        expect(mock_client).to have_received(:create_score)
+          .with(hash_including(dataset_run_id: "b35f68e203c1032e")).twice
+      ensure
+        ENV.delete("OTEL_SDK_DISABLED")
+      end
 
-        allow(mock_client).to receive(:create_dataset_run_item)
-          .and_return({ "datasetRunId" => "run-1" })
-        allow(mock_client).to receive(:dataset_run_url)
-          .with(dataset_id: "ds-1", dataset_run_id: "run-1")
-          .and_return("https://example.com/datasets/ds-1/runs/run-1")
+      it "keeps a supplied ID on every root, including failed items, and the run score" do
+        ids = []
+        result = described_class.new(
+          client: mock_client, name: "quality", items: dataset_items, experiment_id: "shared",
+          task: lambda { |item|
+            ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"]
+            raise "failure" if item.id == "item-1"
+          },
+          run_evaluators: [->(**) { { name: "completed", value: 1 } }]
+        ).execute
+        expect(ids).to eq(%w[shared shared])
+        expect(result.experiment_id).to eq("shared")
+        expect(result.failures.size).to eq(1)
+        expect(mock_client).to have_received(:create_score).with(hash_including(dataset_run_id: "shared"))
+      end
 
-        runner = described_class.new(
-          client: mock_client, name: "ds-exp", items: items,
-          task: ->(_) { "a" }
-        )
-        result = runner.execute
-
-        expect(result.dataset_run_url).to eq("https://example.com/datasets/ds-1/runs/run-1")
-        expect(mock_client).to have_received(:dataset_run_url)
-          .with(dataset_id: "ds-1", dataset_run_id: "run-1")
+      it "rejects blank or non-string IDs before running any tasks" do
+        ["", "  ", "\u00A0", " \u3000\t", 123, false].each do |invalid|
+          expect do
+            described_class.new(client: mock_client, name: "test", items: dataset_items,
+                                task: ->(_) { raise "unexpected" }, experiment_id: invalid)
+          end.to raise_error(ArgumentError, /experiment_id/)
+        end
       end
     end
 
@@ -727,7 +772,7 @@ RSpec.describe Langfuse::ExperimentRunner do
         expect(logger).to have_received(:warn).with(/unsupported result type/)
       end
 
-      context "with dataset_run_id captured" do
+      context "with a hosted dataset" do
         let(:dataset_items) do
           [
             Langfuse::DatasetItemClient.new(
@@ -739,9 +784,6 @@ RSpec.describe Langfuse::ExperimentRunner do
         end
 
         it "persists run evaluations as scores with dataset_run_id" do
-          allow(mock_client).to receive(:create_dataset_run_item)
-            .and_return({ "datasetRunId" => "run-xyz" })
-
           run_evaluator = lambda { |item_results:| # rubocop:disable Lint/UnusedBlockArgument
             Langfuse::Evaluation.new(name: "avg_score", value: 0.85)
           }
@@ -750,16 +792,14 @@ RSpec.describe Langfuse::ExperimentRunner do
             client: mock_client, name: "test", items: dataset_items,
             task: ->(_) { "a" }, run_evaluators: [run_evaluator]
           )
-          runner.execute
+          result = runner.execute
 
           expect(mock_client).to have_received(:create_score).with(
-            hash_including(name: "avg_score", value: 0.85, dataset_run_id: "run-xyz")
+            hash_including(name: "avg_score", value: 0.85, dataset_run_id: result.experiment_id)
           )
         end
 
         it "logs warning when run score persistence fails" do
-          allow(mock_client).to receive(:create_dataset_run_item)
-            .and_return({ "datasetRunId" => "run-xyz" })
           allow(mock_client).to receive(:create_score).and_raise(StandardError, "score fail")
 
           run_evaluator = lambda { |item_results:| # rubocop:disable Lint/UnusedBlockArgument
@@ -776,8 +816,8 @@ RSpec.describe Langfuse::ExperimentRunner do
         end
       end
 
-      context "without dataset_run_id" do
-        it "does not persist run evaluations as scores" do
+      context "with local data" do
+        it "persists run evaluations under the generated experiment ID" do
           run_evaluator = lambda { |item_results:| # rubocop:disable Lint/UnusedBlockArgument
             Langfuse::Evaluation.new(name: "avg", value: 1.0)
           }
@@ -786,9 +826,14 @@ RSpec.describe Langfuse::ExperimentRunner do
             client: mock_client, name: "test", items: items,
             task: ->(_) { "a" }, run_evaluators: [run_evaluator]
           )
-          runner.execute
+          result = runner.execute
 
-          expect(mock_client).not_to have_received(:create_score)
+          expect(result.dataset_run_id).to be_nil
+          expect(result.experiment_url).to end_with(result.experiment_id)
+          expect(result.format).to include(result.experiment_url)
+          expect(mock_client).to have_received(:create_score).with(
+            hash_including(name: "avg", dataset_run_id: result.experiment_id)
+          )
         end
       end
     end
@@ -842,102 +887,6 @@ RSpec.describe Langfuse::ExperimentRunner do
       end
     end
 
-    context "when dataset linking fails" do
-      before do
-        allow(logger).to receive(:warn).and_return(true)
-      end
-
-      let(:dataset_item) do
-        Langfuse::DatasetItemClient.new(
-          { "id" => "item-1", "datasetId" => "ds-1",
-            "input" => { "q" => "test" }, "expectedOutput" => "a1" },
-          client: mock_client
-        )
-      end
-
-      it "logs warning and continues" do
-        root_attributes = nil
-        allow(mock_client).to receive(:create_dataset_run_item)
-          .and_raise(StandardError, "link error")
-
-        runner = described_class.new(
-          client: mock_client, name: "test", items: [dataset_item],
-          task: lambda { |_item|
-            root_attributes = OpenTelemetry::Trace.current_span.attributes.dup
-            "a"
-          }
-        )
-        result = runner.execute
-
-        expect(result.item_results.first.success?).to be true
-        expect(result.experiment_id).to match(/\A[0-9a-f]{16}\z/)
-        expect(root_attributes["langfuse.experiment.id"]).to eq(result.experiment_id)
-        expect(logger).to have_received(:warn).with(/Dataset run item linking failed/)
-      end
-
-      it "reuses a known dataset run ID after a later link failure" do
-        second_item = Langfuse::DatasetItemClient.new(
-          { "id" => "item-2", "datasetId" => "ds-1",
-            "input" => { "q" => "second" }, "expectedOutput" => "a2" },
-          client: mock_client
-        )
-        call_count = 0
-        allow(mock_client).to receive(:create_dataset_run_item) do
-          call_count += 1
-          raise StandardError, "link error" if call_count == 2
-
-          { "datasetRunId" => "known-run-id" }
-        end
-        experiment_ids = []
-        runner = described_class.new(
-          client: mock_client, name: "test", items: [dataset_item, second_item],
-          task: lambda { |_item|
-            experiment_ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"]
-            "a"
-          }
-        )
-
-        result = runner.execute
-
-        expect(experiment_ids).to eq(%w[known-run-id known-run-id])
-        expect(result.experiment_id).to eq("known-run-id")
-        expect(logger).to have_received(:warn).with(/Dataset run item linking failed/)
-      end
-
-      it "keeps the fallback experiment ID after a later link succeeds" do
-        second_item = Langfuse::DatasetItemClient.new(
-          { "id" => "item-2", "datasetId" => "ds-1",
-            "input" => { "q" => "second" }, "expectedOutput" => "a2" },
-          client: mock_client
-        )
-        call_count = 0
-        allow(mock_client).to receive(:create_dataset_run_item) do
-          call_count += 1
-          raise StandardError, "link error" if call_count == 1
-
-          { "datasetRunId" => "later-run-id" }
-        end
-        experiment_ids = []
-        runner = described_class.new(
-          client: mock_client, name: "test", items: [dataset_item, second_item],
-          task: lambda { |_item|
-            experiment_ids << OpenTelemetry::Trace.current_span.attributes["langfuse.experiment.id"]
-            "a"
-          }
-        )
-
-        result = runner.execute
-
-        expect(experiment_ids).to all(eq(result.experiment_id))
-        expect(result.experiment_id).to match(/\A[0-9a-f]{16}\z/)
-        expect(result.dataset_run_id).to be_nil
-        expect(result.dataset_run_url).to be_nil
-        expect(mock_client).to have_received(:create_dataset_run_item).twice
-        expect(mock_client).not_to have_received(:dataset_run_url)
-        expect(logger).to have_received(:warn).with(/Dataset run item linking failed/)
-      end
-    end
-
     context "with v4 experiment attributes" do
       it "sets shared identity on local item roots and child observations" do # rubocop:disable RSpec/ExampleLength
         root_attributes = nil
@@ -985,11 +934,10 @@ RSpec.describe Langfuse::ExperimentRunner do
             "expectedOutput" => "answer", "metadata" => { "shared" => "item", "item_only" => true } },
           client: mock_client
         )
-        allow(mock_client).to receive(:create_dataset_run_item)
-          .and_return({ "datasetRunId" => "dataset-run-1" })
 
         result = described_class.new(
           client: mock_client, name: "quality", items: [dataset_item], run_name: "nightly",
+          experiment_id: "dataset-run-1",
           metadata: { shared: "run", run_only: true },
           task: lambda { |_item|
             root_attributes = OpenTelemetry::Trace.current_span.attributes.dup
