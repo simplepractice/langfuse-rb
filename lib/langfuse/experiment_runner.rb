@@ -102,8 +102,11 @@ module Langfuse
     def start_worker(indices, results)
       context = OpenTelemetry::Context.current
       Thread.new do
-        while (index = indices.pop)
-          results[index] = OpenTelemetry::Context.with_current(context) { process_item(@items[index], index) }
+        # New threads inherit the registration mask. Tasks need normal timeout delivery.
+        Thread.handle_interrupt(Exception => :immediate) do
+          while (index = indices.pop)
+            results[index] = OpenTelemetry::Context.with_current(context) { process_item(@items[index], index) }
+          end
         end
       rescue Exception => e # rubocop:disable Lint/RescueException
         # Stop dispatch, then return the error for the caller to re-raise after in-flight items finish.

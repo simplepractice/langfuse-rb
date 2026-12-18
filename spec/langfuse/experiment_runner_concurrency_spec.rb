@@ -97,6 +97,20 @@ RSpec.describe Langfuse::ExperimentRunner do
     end
   end
 
+  it "delivers asynchronous task errors inside workers" do
+    task = lambda do |item|
+      if item.input.zero?
+        worker = Thread.current
+        Thread.new { worker.raise IOError, "deadline" }.join
+      end
+      item.input
+    end
+    result = runner(task: task).execute(max_concurrency: 2)
+
+    expect(result.item_results.first.error).to be_an(IOError)
+    expect(result.successes.map(&:output)).to eq([1, 2, 3, 4, 5])
+  end
+
   it "cancels blocked workers and stops dispatch when the caller is interrupted" do
     started = Queue.new
     blocked = Queue.new
