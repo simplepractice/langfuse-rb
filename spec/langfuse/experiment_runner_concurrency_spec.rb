@@ -80,23 +80,42 @@ RSpec.describe Langfuse::ExperimentRunner do
     end
   end
 
-  it "joins the other workers before propagating an unexpected failure" do
+  it "inherits the caller's span and propagated attributes for each item" do
+    task = lambda do |_item|
+      span = OpenTelemetry::Trace.current_span.to_span_data
+      [span.parent_span_id.unpack1("H*"), span.attributes["user.id"]]
+    end
+
+    Langfuse.observe("parent") do |parent|
+      Langfuse.propagate_attributes(user_id: "caller") do
+        result = runner(task: task).execute(max_concurrency: 2)
+        expect(result.item_results.map(&:trace_id).uniq).to eq([parent.trace_id])
+        expect(result.item_results.map(&:observation_id).uniq.size).to eq(items.size)
+        expect(result.item_results.map(&:output).uniq).to eq([[parent.id, "caller"]])
+        expect(OpenTelemetry::Trace.current_span).to equal(parent.otel_span)
+      end
+    end
+  end
+
+  it "joins in-flight workers and abandons queued items on an unexpected failure" do
     started = Queue.new
     sibling = nil
-    release = Queue.new
+    failing = Queue.new
     task = lambda do |item|
       if item.input.zero?
         sibling = started.pop(timeout: 5)
-        release << true
+        failing << Thread.current
         raise LoadError, "missing dependency"
       end
       started << Thread.current
-      release.pop(timeout: 5) if item.input == 1
-      Thread.current
+      # Let the in-flight item return only after the failing worker has exited.
+      failing.pop(timeout: 5).join if item.input == 1
+    rescue LoadError
+      raise if item.input.zero?
     end
-    expect do
-      runner(items: items.take(2), task: task).execute(max_concurrency: 10)
-    end.to raise_error(LoadError, "missing dependency")
+
+    expect { runner(task: task).execute(max_concurrency: 2) }.to raise_error(LoadError, "missing dependency")
+    expect(started.size).to eq(0)
     expect(sibling).to be_a(Thread)
     expect(sibling).not_to be_alive
   end

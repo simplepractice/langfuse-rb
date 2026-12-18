@@ -41,9 +41,11 @@ result = dataset.run_experiment(
 ```
 
 With a higher limit, up to that many Ruby threads run tasks and item evaluators.
-Use thread-safe callbacks and clients. Workers start with their own tracing
-context. Completion order can vary, but results follow input order. Run evaluators
-execute on the calling thread after all workers finish.
+Use thread-safe callbacks and clients. Each item inherits the caller's active
+span and propagated attributes. Completion order can vary, but results follow
+input order. Run evaluators execute on the calling thread after all workers
+finish. An unexpected worker failure stops dispatching queued items and waits
+for in-flight items before re-raising.
 
 ## Evaluators
 

@@ -91,12 +91,19 @@ module Langfuse
     end
 
     def start_worker(indices, results)
+      context = OpenTelemetry::Context.current
       Thread.new do
         Thread.current.report_on_exception = false
         while (index = indices.pop)
-          results[index] = process_item(@items[index], index)
+          results[index] = OpenTelemetry::Context.with_current(context) { process_item(@items[index], index) }
         end
+      ensure
+        # Normally the closed queue is already empty. On failure stop dispatching new work.
+        indices.clear
       end
+    rescue ThreadError
+      indices.clear
+      raise
     end
 
     # Thread#join re-raises a worker's exception. Defer it until every worker has exited,
