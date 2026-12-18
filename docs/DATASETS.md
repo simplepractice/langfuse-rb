@@ -78,12 +78,15 @@ output = item.run(run_name: "qa-v2", run_metadata: { variant: "candidate" }) do 
 end
 ```
 
-`item.run` returns the block value. A task exception is re-raised after flushing
-and attempting the link; a link failure can also raise. These helpers create run
-links but do not add v4 experiment attribution. Use `run_experiment` when the run
-must appear as a complete experiment in Langfuse.
+`item.run` returns the block value. It flushes and attempts the link before
+re-raising a task exception. Link failures can also raise.
 
 ## Manage Runs
+
+Use [experiment queries](EXPERIMENTS.md#resume-and-read-results) for `run_experiment`
+results. The methods below apply to legacy links from `item.link` and `item.run`.
+Langfuse Cloud accepts links but returns HTTP 410 for `get_dataset_run` and
+`list_dataset_runs`.
 
 ```ruby
 run = client.get_dataset_run(dataset_name: "qa-eval", run_name: "qa-v2")
@@ -91,6 +94,6 @@ runs = client.list_dataset_runs(dataset_name: "qa-eval")
 client.delete_dataset_run(dataset_name: "qa-eval", run_name: "qa-v2")
 ```
 
-Run reads return hashes with string keys; `get_dataset_run` includes linked run
-items. Deleting a missing run raises `Langfuse::NotFoundError`, unlike item deletion.
+Read methods return hashes with string keys. `get_dataset_run` includes linked
+items. Deleting a missing run raises `Langfuse::NotFoundError`.
 See [API Reference](API_REFERENCE.md#datasets) for all parameters.

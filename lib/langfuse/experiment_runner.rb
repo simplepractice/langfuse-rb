@@ -2,7 +2,7 @@
 
 module Langfuse
   # Orchestrates an experiment run: executes a task against each item,
-  # runs evaluators, persists scores, and links dataset run items.
+  # runs evaluators, persists scores, and records experiment items through OpenTelemetry.
   #
   # This class is not intended to be instantiated directly. Use
   # {Client#run_experiment} or {DatasetClient#run_experiment} instead.
@@ -15,14 +15,15 @@ module Langfuse
     # @param items [Array<DatasetItemClient, Hash>] items to process
     # @param task [Proc] callable receiving an item, returning output
     # @param evaluators [Array<Proc>] item-level evaluators returning {Evaluation} or Array<{Evaluation}>
-    # @param run_evaluators [Array<Proc>] run-level evaluators receiving all item results and returning {Evaluation}
-    #   or Array<{Evaluation}>
+    # @param run_evaluators [Array<Proc>] Evaluators for this call's primary experiment results.
+    #   Return {Evaluation} or Array<{Evaluation}>.
     # @param metadata [Hash, nil] metadata attached to each trace
     # @param description [String, nil] run description for dataset run items
-    # @param run_name [String, nil] explicit run name (defaults to "name - timestamp")
+    # @param experiment_id [String, nil] Shared experiment ID for resumed runs
+    # @param run_name [String, nil] explicit run name (nil or "" defaults to "name - timestamp")
     # rubocop:disable Metrics/ParameterLists
     def initialize(client:, name:, items:, task:, evaluators: [], run_evaluators: [],
-                   metadata: nil, description: nil, run_name: nil)
+                   metadata: nil, description: nil, run_name: nil, experiment_id: nil)
       @client = client
       @name = name
       @items = items.map { |item| normalize_item(item) }
@@ -31,12 +32,9 @@ module Langfuse
       @run_evaluators = run_evaluators
       @metadata = metadata || {}
       @description = description
-      @run_name = run_name || "#{name} - #{Time.now.utc.iso8601}"
+      @run_name = run_name.nil? || run_name == "" ? "#{name} - #{Time.now.utc.iso8601(6)}" : run_name
       @logger = Langfuse.configuration.logger
-      @fallback_experiment_id = ExperimentAttributes.generate_experiment_id
-      @resolved_experiment_id = nil
-      @dataset_run_id = nil
-      @dataset_id = nil
+      assign_experiment_ids(experiment_id)
     end
     # rubocop:enable Metrics/ParameterLists
 
@@ -49,40 +47,39 @@ module Langfuse
       run_evals = execute_run_evaluators(item_results)
       flush_all if run_evals.any?
 
+      url = @client.experiment_url(@experiment_id) if @client.config.telemetry_enabled?
       ExperimentResult.new(
         name: @name,
         item_results: item_results,
         run_evaluations: run_evals,
         run_name: @run_name,
         description: @description,
-        experiment_id: resolved_experiment_id,
-        dataset_run_id: @dataset_run_id,
-        dataset_run_url: build_dataset_run_url
+        experiment_id: @experiment_id,
+        experiment_url: url,
+        dataset_run_id: @primary_dataset_id ? @experiment_id : nil,
+        dataset_run_url: @primary_dataset_id ? url : nil
       )
     end
 
     private
 
     def process_item(item, index)
-      output, trace_id, observation_id, task_error = run_task_in_trace(item)
+      experiment_id = @experiment_ids.fetch(item_dataset_id(item))
+      output, trace_id, observation_id, task_error = run_task_in_trace(item, experiment_id)
+      log_task_failure(task_error, index) if task_error
+      evaluations = task_error ? [] : execute_evaluators(item, output, trace_id, observation_id)
 
-      if task_error
-        log_task_failure(task_error, index)
-        return ItemResult.new(item: item, trace_id: trace_id, observation_id: observation_id, error: task_error)
-      end
-
-      evaluations = execute_evaluators(item, output, trace_id, observation_id)
-      ItemResult.new(item: item, output: output, trace_id: trace_id,
-                     observation_id: observation_id, evaluations: evaluations)
+      ItemResult.new(item: item, output: output, trace_id: trace_id, experiment_id: experiment_id,
+                     observation_id: observation_id, evaluations: evaluations, error: task_error)
     end
 
-    def run_task_in_trace(item)
+    def run_task_in_trace(item, experiment_id)
       TracedExecution.call(
         trace_name: "experiment-#{@name}",
         input: item.input,
         metadata: observation_metadata(item),
         task: ->(_span) { @task.call(item) },
-        prepare_context: ->(span, trace_id) { prepare_experiment_context(item, span, trace_id) }
+        prepare_context: ->(span, _trace_id) { prepare_experiment_context(item, span, experiment_id) }
       )
     end
 
@@ -117,6 +114,9 @@ module Langfuse
     end
 
     def execute_run_evaluators(item_results)
+      return [] if @run_evaluators.empty?
+
+      item_results = item_results.select { |result| result.experiment_id == @experiment_id }
       evals = @run_evaluators.flat_map do |evaluator|
         raw_result = evaluator.call(item_results: item_results)
         normalize_evaluator_result(raw_result, source: "Run evaluator")
@@ -125,7 +125,7 @@ module Langfuse
         []
       end
 
-      evals.each { |eval| persist_run_score(eval) } if @dataset_run_id
+      evals.each { |evaluation| persist_run_score(evaluation) }
       evals
     end
 
@@ -133,43 +133,59 @@ module Langfuse
       @client.create_score(
         name: evaluation.name, value: evaluation.value,
         comment: evaluation.comment, data_type: evaluation.data_type,
-        dataset_run_id: @dataset_run_id,
+        dataset_run_id: @experiment_id,
         config_id: evaluation.config_id, metadata: evaluation.metadata
       )
     rescue StandardError => e
       @logger.warn("Run score persistence failed for '#{evaluation.name}': #{e.message}")
     end
 
-    # Invariant: all items in a single run belong to the same dataset.
-    def link_to_dataset_run(item, trace_id, observation_id)
-      response = @client.create_dataset_run_item(
-        dataset_item_id: item.id, run_name: @run_name,
-        trace_id: trace_id, observation_id: observation_id,
-        metadata: @metadata, run_description: @description
-      )
-      capture_dataset_run_identity(item, response)
-      response
-    rescue StandardError => e
-      @logger.warn("Dataset run item linking failed: #{e.message}")
-      nil
+    # The nil key groups local items separately from hosted datasets. Even an
+    # empty run needs an identity for run evaluators. Scores can be enabled when
+    # OpenTelemetry is disabled, so use the scoring client's telemetry setting.
+    # @api private
+    def assign_experiment_ids(provided_id)
+      ExperimentAttributes.validate_experiment_id!(provided_id)
+      project_id = @client.project_id(retry_if_missing: true) if @client.config.telemetry_enabled?
+      shared_id = provided_id.dup.freeze if provided_id
+      dataset_ids = @items.map { |item| item_dataset_id(item) }.uniq
+      dataset_ids = [nil] if dataset_ids.empty?
+      @primary_dataset_id = dataset_ids.compact.first
+      @experiment_ids = dataset_ids.to_h do |dataset_id|
+        [dataset_id, shared_id || default_experiment_id(project_id, dataset_id).freeze]
+      end
+      @experiment_id = @experiment_ids.fetch(@primary_dataset_id)
+      warn_about_fallback_identity(provided_id, project_id)
     end
 
-    # Do not expose a server run ID that differs from the identity already attached to observations.
-    def capture_dataset_run_identity(item, response)
-      candidate_id = response&.dig("datasetRunId")
-      return unless candidate_id
-      return if @resolved_experiment_id && @resolved_experiment_id != candidate_id
+    # One warning per run, never per item: a silent random ID or a silent split
+    # would break the grouping that a repeated run name is expected to give.
+    # @api private
+    def warn_about_fallback_identity(provided_id, project_id)
+      return if provided_id
 
-      @dataset_run_id = candidate_id if @dataset_run_id.nil?
-      @dataset_id = item.dataset_id if @dataset_id.nil?
+      if @primary_dataset_id && project_id.nil? && @client.config.telemetry_enabled?
+        @logger.warn("Could not resolve the Langfuse project ID; using a random experiment ID for run " \
+                     "'#{@run_name}'. Runs with the same run name will not join the same experiment.")
+      end
+      return if @experiment_ids.size < 2
+
+      @logger.warn("Experiment data contains #{@experiment_ids.size} groups (hosted datasets and local rows). " \
+                   "Each group forms a separate experiment; the result and run evaluator scores use the " \
+                   "experiment of dataset #{@primary_dataset_id}.")
     end
 
-    def prepare_experiment_context(item, span, trace_id)
-      response = link_to_dataset_run(item, trace_id, span.id) if item.is_a?(DatasetItemClient)
+    def default_experiment_id(project_id, dataset_id)
+      return ExperimentAttributes.generate_experiment_id unless project_id && dataset_id
+
+      ExperimentAttributes.dataset_experiment_id(project_id, dataset_id, @run_name)
+    end
+
+    def prepare_experiment_context(item, span, experiment_id)
       root_experiment_attributes(item).each do |key, value|
         span.otel_span.set_attribute(key, value)
       end
-      propagated_experiment_attributes(item, span.id, response)
+      propagated_experiment_attributes(item, span.id, experiment_id)
     end
 
     def root_experiment_attributes(item)
@@ -180,9 +196,9 @@ module Langfuse
       )
     end
 
-    def propagated_experiment_attributes(item, observation_id, response)
+    def propagated_experiment_attributes(item, observation_id, experiment_id)
       ExperimentAttributes.propagated(
-        experiment_id: resolved_experiment_id(response),
+        experiment_id: experiment_id,
         run_name: @run_name,
         dataset_id: item_dataset_id(item),
         item_id: item_id(item),
@@ -191,11 +207,6 @@ module Langfuse
         item_metadata: item_metadata(item),
         mask: Langfuse.configuration.mask
       )
-    end
-
-    # A run keeps its first resolved identity even if later dataset links have a different result.
-    def resolved_experiment_id(response = nil)
-      @resolved_experiment_id ||= response&.dig("datasetRunId") || @fallback_experiment_id
     end
 
     def observation_metadata(item)
@@ -290,12 +301,6 @@ module Langfuse
     # @api private
     def item_metadata(item)
       item.respond_to?(:metadata) ? item.metadata : nil
-    end
-
-    def build_dataset_run_url
-      return nil unless @dataset_run_id && @dataset_id
-
-      @client.dataset_run_url(dataset_id: @dataset_id, dataset_run_id: @dataset_run_id)
     end
 
     # @api private

@@ -23,13 +23,21 @@ module Langfuse
     # @return [StandardError, nil] error raised during task execution
     attr_reader :item, :output, :trace_id, :observation_id, :evaluations, :error
 
+    # @return [String, nil] ID of the experiment for this item, including failed tasks
+    attr_reader :experiment_id
+
     # @param item [DatasetItemClient, ExperimentItem] the input item
     # @param output [Object, nil] task output
     # @param trace_id [String, nil] trace ID from the observed execution
     # @param observation_id [String, nil] observation (span) ID from the observed execution
     # @param evaluations [Array<Evaluation>] item-level evaluation results
     # @param error [StandardError, nil] error if the task failed
-    def initialize(item:, output: nil, trace_id: nil, observation_id: nil, evaluations: [], error: nil)
+    # @param experiment_id [String, nil] ID assigned to this item's group
+    # @return [ItemResult]
+    # rubocop:disable Metrics/ParameterLists
+    def initialize(item:, output: nil, trace_id: nil, observation_id: nil, experiment_id: nil,
+                   evaluations: [], error: nil)
+      @experiment_id = experiment_id
       @item = item
       @output = output
       @trace_id = trace_id
@@ -37,6 +45,7 @@ module Langfuse
       @evaluations = evaluations
       @error = error
     end
+    # rubocop:enable Metrics/ParameterLists
 
     # @return [Boolean] true if the task completed without error
     def success? = error.nil?

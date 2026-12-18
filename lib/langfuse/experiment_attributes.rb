@@ -10,8 +10,24 @@ module Langfuse
   module ExperimentAttributes
     ENVIRONMENT = "sdk-experiment"
 
+    # @param id [Object] Optional caller-supplied experiment ID
+    # @return [nil]
+    # @raise [ArgumentError] if the supplied ID is not a nonblank string
+    def self.validate_experiment_id!(id)
+      return if id.nil? || (id.is_a?(String) && id.match?(/[^[:space:]\x00]/))
+
+      raise ArgumentError, "experiment_id must be a non-empty string"
+    end
+
     def self.generate_experiment_id
       SecureRandom.hex(8)
+    end
+
+    # The order, encoding and prefix must match the cross-SDK experiment identity contract.
+    # @api private
+    def self.dataset_experiment_id(project_id, dataset_id, run_name)
+      seed = JSON.generate(["langfuse-experiment-v1", project_id, dataset_id, run_name])
+      Digest::SHA256.hexdigest(seed)[0, 16]
     end
 
     def self.generate_item_id(input)
