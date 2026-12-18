@@ -77,46 +77,39 @@ module Langfuse
     def process_items(limit)
       return @items.each_with_index.map { |item, index| process_item(item, index) } if limit == 1
 
-      workers = []
       results = Array.new(@items.size)
       indices = Queue.new(@items.each_index.to_a).close
-      begin
-        [limit, @items.size].min.times do
-          workers << start_worker(indices, results)
-        end
-      ensure
-        join_workers(workers)
-      end
+      run_workers([limit, @items.size].min, indices, results)
       results
+    end
+
+    # Defer caller interrupts only while registering workers and cleaning up.
+    # A cancelled caller must be able to stop even a worker blocked on I/O.
+    # @api private
+    def run_workers(count, indices, results)
+      workers = []
+      Thread.handle_interrupt(Exception => :never) do
+        count.times { workers << start_worker(indices, results) }
+        failures = Thread.handle_interrupt(Exception => :immediate) { workers.filter_map(&:value) }
+        raise failures.first unless failures.empty?
+      ensure
+        indices.clear
+        workers.each(&:kill)
+        workers.each(&:join)
+      end
     end
 
     def start_worker(indices, results)
       context = OpenTelemetry::Context.current
       Thread.new do
-        Thread.current.report_on_exception = false
         while (index = indices.pop)
           results[index] = OpenTelemetry::Context.with_current(context) { process_item(@items[index], index) }
         end
-      ensure
-        # Normally the closed queue is already empty. On failure stop dispatching new work.
-        indices.clear
-      end
-    rescue ThreadError
-      indices.clear
-      raise
-    end
-
-    # Thread#join re-raises a worker's exception. Defer it until every worker has exited,
-    # including when the caller could only start part of the pool.
-    # @api private
-    def join_workers(workers)
-      failure = nil
-      workers.each do |worker|
-        worker.join
       rescue Exception => e # rubocop:disable Lint/RescueException
-        failure ||= e
+        # Stop dispatch, then return the error for the caller to re-raise after in-flight items finish.
+        indices.clear
+        e
       end
-      raise failure if failure
     end
 
     def process_item(item, index)

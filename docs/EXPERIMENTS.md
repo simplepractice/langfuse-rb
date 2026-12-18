@@ -45,7 +45,7 @@ Use thread-safe callbacks and clients. Each item inherits the caller's active
 span and propagated attributes. Completion order can vary, but results follow
 input order. Run evaluators execute on the calling thread after all workers
 finish. An unexpected worker failure stops dispatching queued items and waits
-for in-flight items before re-raising.
+for in-flight items before re-raising. Interrupting the caller cancels the workers.
 
 ## Evaluators
 

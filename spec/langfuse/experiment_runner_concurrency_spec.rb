@@ -97,6 +97,31 @@ RSpec.describe Langfuse::ExperimentRunner do
     end
   end
 
+  it "cancels blocked workers and stops dispatch when the caller is interrupted" do
+    started = Queue.new
+    blocked = Queue.new
+    experiment = runner(task: lambda do |_item|
+      started << Thread.current
+      blocked.pop
+    end)
+    caller = Thread.new do
+      experiment.execute(max_concurrency: 2)
+    rescue Interrupt => e
+      e
+    end
+    workers = Array.new(2) { started.pop(timeout: 5) }
+    expect(workers).to all(be_a(Thread))
+    interrupt = Interrupt.new("cancel")
+    caller.raise(interrupt)
+    expect(caller.join(5)).to eq(caller)
+    expect(caller.value).to equal(interrupt)
+    expect(workers).to all(satisfy { |worker| !worker.alive? })
+    expect(started).to be_empty
+  ensure
+    blocked.close
+    caller&.join
+  end
+
   it "joins in-flight workers and abandons queued items on an unexpected failure" do
     started = Queue.new
     sibling = nil
