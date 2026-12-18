@@ -30,6 +30,10 @@ module Langfuse
     ].freeze
     private_constant(:TRACING_CONFIG_FIELDS)
 
+    # Concurrent first observations must already share a lock before setup begins.
+    SETUP_MUTEX = Mutex.new
+    private_constant :SETUP_MUTEX
+
     class << self
       # @return [OpenTelemetry::SDK::Trace::TracerProvider, nil] The configured internal tracer provider
       attr_reader :tracer_provider
@@ -40,7 +44,7 @@ module Langfuse
       # @return [OpenTelemetry::SDK::Trace::TracerProvider]
       def setup(config)
         config.validate_tracing!
-        provider, created = setup_mutex.synchronize { setup_locked(config) }
+        provider, created = SETUP_MUTEX.synchronize { setup_locked(config) }
 
         log_initialized(config) if created
         provider
@@ -55,7 +59,7 @@ module Langfuse
       # @return [void]
       def shutdown(timeout: 30)
         provider = nil
-        setup_mutex.synchronize do
+        SETUP_MUTEX.synchronize do
           provider = @tracer_provider
           @tracer_provider = nil
           @config_snapshot = nil
@@ -103,7 +107,7 @@ module Langfuse
       end
 
       def rollback_provider(provider)
-        setup_mutex.synchronize do
+        SETUP_MUTEX.synchronize do
           return unless @tracer_provider.equal?(provider)
 
           @tracer_provider = nil
@@ -157,10 +161,6 @@ module Langfuse
 
       def tracing_config_snapshot(config)
         TRACING_CONFIG_FIELDS.to_h { |field| [field, config.public_send(field)] }.freeze
-      end
-
-      def setup_mutex
-        @setup_mutex ||= Mutex.new
       end
 
       def build_headers(public_key, secret_key)

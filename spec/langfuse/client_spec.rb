@@ -2581,6 +2581,18 @@ RSpec.describe Langfuse::Client do
       allow(Langfuse).to receive(:force_flush)
     end
 
+    it "forwards the exact requested and default worker limits" do
+      experiment = instance_double(Langfuse::ExperimentRunner, execute: nil)
+      allow(Langfuse::ExperimentRunner).to receive(:new).and_return(experiment)
+      options = { name: "bounded", data: [], task: :input.to_proc }
+
+      client.run_experiment(**options, max_concurrency: 3)
+      client.run_experiment(**options)
+
+      expect(experiment).to have_received(:execute).with(max_concurrency: 3).once
+      expect(experiment).to have_received(:execute).with(max_concurrency: 1).once
+    end
+
     it "honors a limit of three through the public experiment entry point" do
       valid_config.tracing_enabled = false
       ready = Queue.new

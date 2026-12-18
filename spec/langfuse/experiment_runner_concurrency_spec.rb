@@ -28,16 +28,21 @@ RSpec.describe Langfuse::ExperimentRunner do
     end
   end
 
-  it "rejects an incomplete result when a worker exits without raising" do
-    aggregate = ->(item_results:) { raise "unexpected aggregate for #{item_results.size} items" }
-    task = lambda do |item|
-      Thread.exit if item.input.zero?
+  %i[task evaluator].each do |callback|
+    it "rejects incomplete results without aggregating when the #{callback} exits its worker" do
+      aggregated = false
+      aggregate = ->(**) { aggregated = true }
+      task = lambda do |item|
+        Thread.exit if callback == :task && item.input.zero?
 
-      item.input
+        item.input
+      end
+      evaluator = ->(input:, **) { Thread.exit if callback == :evaluator && input.zero? }
+      experiment = runner(task: task, evaluators: [evaluator], run_evaluators: [aggregate])
+
+      expect { experiment.execute(max_concurrency: 2) }.to raise_error(Langfuse::Error, /worker exited/)
+      expect(aggregated).to be(false)
     end
-
-    expect { runner(task: task, run_evaluators: [aggregate]).execute(max_concurrency: 2) }
-      .to raise_error(Langfuse::Error, /worker exited/)
   end
 
   it "respects a caller that defers interrupts around the experiment" do
@@ -243,6 +248,35 @@ RSpec.describe Langfuse::ExperimentRunner do
     expect { runner(task: task).execute(max_concurrency: 2) }.to raise_error(failure)
     expect(started).to be_empty
     expect(sibling).not_to be_alive
+  end
+
+  it "stops dispatch while a failed evaluator unwinds its worker context" do
+    started = Queue.new
+    cleanup = Queue.new
+    sibling = nil
+    allow(OpenTelemetry::Context).to receive(:with_current).and_wrap_original do |attach, context, &block|
+      attach.call(context, &block)
+    rescue LoadError
+      # Delay returning to the worker loop until its sibling has exhausted available work.
+      cleanup << true
+      sibling.join(5)
+      raise
+    end
+    evaluator = lambda do |input:, **|
+      if input.zero?
+        sibling = started.pop(timeout: 5)
+        raise LoadError, "missing evaluator"
+      end
+
+      started << Thread.current
+      cleanup.pop(timeout: 5) if input == 1
+      { name: "completed", value: input }
+    end
+    experiment = runner(task: :input.to_proc, evaluators: [evaluator])
+
+    expect { experiment.execute(max_concurrency: 2) }.to raise_error(LoadError, "missing evaluator")
+    expect(client).to have_received(:create_score).once.with(hash_including(name: "completed", value: 1))
+    expect(started).to be_empty
   end
 
   it "finishes the claimed sibling and its score after observing a fatal failure" do

@@ -136,6 +136,16 @@ RSpec.describe Langfuse::OtelSetup do
       described_class.setup(config)
     end
 
+    it "holds a shared lock created before the first worker starts tracing" do
+      lock = described_class.const_get(:SETUP_MUTEX, false)
+      expect(described_class).to receive(:build_tracer_provider).and_wrap_original do |build, settings|
+        expect(lock).to be_owned
+        build.call(settings)
+      end
+
+      described_class.setup(config)
+    end
+
     it "keeps an injected exporter live during concurrent setup" do
       providers = Queue.new
       threads = 5.times.map { Thread.new { providers << described_class.setup(config) } }
