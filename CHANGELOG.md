@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
 
 ### Changed
-- The default exporter splits [OTLP requests](docs/CONFIGURATION.md#otlp-request-size) above 64 MiB before gzip. Set `otel_max_batch_size_bytes` to change the limit. The exporter skips and counts spans that exceed it individually. Custom exporters are unchanged (#135).
+- Set [`otel_max_batch_size_bytes`](docs/CONFIGURATION.md#otlp-request-size) to limit OTLP requests before compression. The default exporter splits batches over 64 MiB and skips spans that exceed the limit individually (#135).
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).

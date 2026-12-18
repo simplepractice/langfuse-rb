@@ -108,19 +108,15 @@ examples, execution constraints, result types, and failure behavior.
 ### OTLP Request Size
 
 Set `otel_max_batch_size_bytes` or `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` to a
-positive integer. `nil` in Ruby or an empty environment variable selects 64 MiB.
-Invalid limits trigger one warning without the value and use the default.
+positive integer. The default is 64 MiB. Invalid values log a warning and use
+the default.
 
-The default exporter measures masked protobuf requests before gzip. It splits
-large batches in order under one timeout. Custom exporters and scores use
-separate limits.
+The default exporter splits requests that exceed the limit after masking and
+before compression. It skips individual spans that exceed the limit and logs
+a warning. Custom exporters and scores have separate limits.
 
-If a single span exceeds the limit, the exporter skips it. This alone does
-not fail the export. One warning per affected export reports only the count,
-largest size and limit. See [Metrics Reporter](#metrics-reporter) for counters.
-
-If the installed `opentelemetry-exporter-otlp` gem has an incompatible encoder
-or transport, the SDK warns once with the gem version and exports without a limit.
+If the installed OTLP exporter cannot enforce the limit, the SDK warns and
+exports without it.
 
 ### Custom Exporters
 
@@ -140,14 +136,9 @@ record_value(metric, value:, labels: {})
 observe_value(metric, value:, labels: {})
 ```
 
-OpenTelemetry batch counters cover the full input, including skipped spans
-and partial deliveries. For the default exporter, use these metrics.
-
-| Metric | What it measures |
-| --- | --- |
-| `langfuse.otlp_exporter.sent_spans` | Spans in successful HTTP requests |
-| `langfuse.otlp_exporter.oversized_spans` | Spans skipped for size |
-| `otel.otlp_exporter.encode_duration` | Time per encoding, including each span encoded again when splitting a batch |
+Use `langfuse.otlp_exporter.sent_spans` for spans sent successfully and
+`langfuse.otlp_exporter.oversized_spans` for spans skipped by the size limit.
+OpenTelemetry batch totals can include skipped spans.
 
 Reporter methods may run on application or export threads and must be fast,
 thread-safe, and nonblocking. Reporter failures log a warning without stopping

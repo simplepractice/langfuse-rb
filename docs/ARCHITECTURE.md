@@ -49,10 +49,6 @@ install a global provider or propagator implicitly. Root classification can defe
 completed spans until active ancestors finish. Export-stage masking modifies only
 the Langfuse export copy. See [Tracing](TRACING.md).
 
-Invalid [OTLP byte limits](CONFIGURATION.md#otlp-request-size) fall back to
-64 MiB so reads can continue. Warn once per invalid assignment outside the
-lock and omit the rejected value. Other batch settings keep their validation.
-
 Pending scores include in-flight batches. Remove them only after a terminal delivery
 outcome; preserve IDs and timestamps across retries. Queue capacity and request byte
 limits must remain bounded. See [Scoring](SCORING.md).
