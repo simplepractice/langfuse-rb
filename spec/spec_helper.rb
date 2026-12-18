@@ -53,6 +53,7 @@ RSpec.configure do |config|
     ENV.delete("LANGFUSE_SAMPLE_RATE")
     ENV.delete("LANGFUSE_TIMEOUT")
     ENV.delete("LANGFUSE_FLUSH_AT")
+    ENV.delete("LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES")
     ENV.delete("LANGFUSE_FLUSH_INTERVAL")
     ENV.delete("LANGFUSE_DEBUG")
     ENV.delete("LANGFUSE_TRACING_ENABLED")

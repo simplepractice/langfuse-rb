@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Validate dataset items with `input_schema:` and `expected_output_schema:`. Pin [dataset reads and experiments](docs/DATASETS.md#schemas-and-historical-items) to a timestamp with `version:` and `dataset_version:` (#137).
 
 ### Changed
+- Set [`otel_max_batch_size_bytes`](docs/CONFIGURATION.md#otlp-request-size) to limit OTLP requests before compression. The default exporter splits batches over 64 MiB and skips spans that exceed the limit individually (#135).
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).

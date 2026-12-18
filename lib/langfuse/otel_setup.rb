@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "opentelemetry/sdk"
-require "opentelemetry/exporter/otlp"
+require_relative "size_limited_otlp_exporter"
 require "base64"
 require_relative "masking_exporter"
 require_relative "trace_export_guard"
@@ -25,6 +25,7 @@ module Langfuse
       span_exporter
       tracing_async
       batch_size
+      otel_max_batch_size_bytes
       flush_interval
     ].freeze
     private_constant(:TRACING_CONFIG_FIELDS)
@@ -135,7 +136,9 @@ module Langfuse
       end
 
       def build_otlp_exporter(config, metrics_reporter:)
-        OpenTelemetry::Exporter::OTLP::Exporter.new(
+        SizeLimitedOtlpExporter.build(
+          max_bytes: config.otel_max_batch_size_bytes,
+          logger: config.logger,
           endpoint: "#{config.base_url}/api/public/otel/v1/traces",
           headers: build_headers(config.public_key, config.secret_key),
           compression: "gzip",

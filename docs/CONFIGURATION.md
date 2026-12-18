@@ -54,6 +54,7 @@ See [Caching](CACHING.md) for refresh, invalidation, and backend behavior.
 | `environment` | `nil` | Default environment for observations and scores. |
 | `release` | `nil` or detected CI commit | Release attached to observations. |
 | `sample_rate` | `1.0` | Deterministic trace-ID sampling in `0.0..1.0`; also applies to trace-linked scores. |
+| `otel_max_batch_size_bytes` | `67108864` (64 MiB) | Maximum [OTLP request size](#otlp-request-size) before gzip, in bytes. |
 | `batch_size` | `50` | Positive Integer: score flush threshold and maximum OpenTelemetry export batch size. Score requests also enforce the [API limits](SCORING.md#batching-behavior). |
 | `flush_interval` | `10` | Positive number of seconds between score flushes and scheduled trace exports. |
 | `score_queue_capacity` | `100_000` | Positive Integer: maximum pending asynchronous scores, including in-flight batches. A full queue drops the new score. |
@@ -104,6 +105,19 @@ export-batch snapshot and returns attribute patches for the Langfuse export only
 Other exporters receive their original spans. See [Masking](TRACING.md#masking) for
 examples, execution constraints, result types, and failure behavior.
 
+### OTLP Request Size
+
+Set `otel_max_batch_size_bytes` or `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` to a
+positive integer. The default is 64 MiB. Invalid values log a warning and use
+the default.
+
+The default exporter splits requests that exceed the limit after masking and
+before compression. It skips individual spans that exceed the limit and logs
+a warning. Custom exporters and scores have separate limits.
+
+If the installed OTLP exporter cannot enforce the limit, the SDK warns and
+exports without it.
+
 ### Custom Exporters
 
 A `span_exporter` must implement `export`, `force_flush`, and `shutdown` using the
@@ -122,10 +136,13 @@ record_value(metric, value:, labels: {})
 observe_value(metric, value:, labels: {})
 ```
 
-OpenTelemetry owns the metric names and labels. Reporter methods may run on
-application or export threads and must be fast, thread-safe, and nonblocking.
-Reporter failures log a warning without stopping export. The application owns
-reporter cleanup: shut down Langfuse first, then flush or close the reporter.
+Use `langfuse.otlp_exporter.sent_spans` for spans sent successfully and
+`langfuse.otlp_exporter.oversized_spans` for spans skipped by the size limit.
+OpenTelemetry batch totals can include skipped spans.
+
+Reporter methods may run on application or export threads and must be fast,
+thread-safe, and nonblocking. Reporter failures log a warning without stopping
+export. Shut down Langfuse before flushing or closing the reporter.
 
 ## Environment Variables
 
@@ -135,6 +152,7 @@ reporter cleanup: shut down Langfuse first, then flush or close the reporter.
 | `LANGFUSE_SECRET_KEY` | `secret_key` |
 | `LANGFUSE_BASE_URL` | `base_url` |
 | `LANGFUSE_TIMEOUT` | `timeout`; integer seconds |
+| `LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES` | [`otel_max_batch_size_bytes`](#otlp-request-size) |
 | `LANGFUSE_FLUSH_AT` | `batch_size`; Integer |
 | `LANGFUSE_FLUSH_INTERVAL` | `flush_interval`; numeric seconds |
 | `LANGFUSE_TRACING_ENABLED` | `tracing_enabled`; case-insensitive `true` or `false` |
