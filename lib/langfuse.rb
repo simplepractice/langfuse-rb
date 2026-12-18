@@ -544,6 +544,38 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
+    # Read the active OpenTelemetry trace ID without starting a trace.
+    #
+    # @return [String, nil] Lowercase hex ID, or nil when inactive or tracing is disabled
+    # @raise [ConfigurationError] if configuration cannot be initialized
+    def current_trace_id
+      TraceId.current_span_context&.hex_trace_id if configuration.trace_export_enabled?
+    end
+
+    # Read the active OpenTelemetry span ID.
+    #
+    # @return [String, nil] Lowercase hex ID, or nil when inactive or tracing is disabled
+    # @raise [ConfigurationError] if configuration cannot be initialized
+    def current_observation_id
+      TraceId.current_span_context&.hex_span_id if configuration.trace_export_enabled?
+    end
+
+    # Update the innermost active Langfuse observation using its normal masking and encoding.
+    #
+    # @param output [Object, nil] Output to record
+    # @param metadata [Hash, nil] Metadata to merge
+    # @return [void] Does nothing outside an active Langfuse observation
+    # @raise [TypeError] if the supplied attributes cannot be encoded
+    def update_current_observation(output: nil, metadata: nil)
+      return unless configuration.trace_export_enabled?
+
+      observation = OpenTelemetry::Context.value(CURRENT_OBSERVATION_KEY)
+      # An unrelated OpenTelemetry child inherits context values from its parent.
+      return unless observation && observation.otel_span.equal?(OpenTelemetry::Trace.current_span)
+
+      observation.update(output: output, metadata: metadata)
+    end
+
     # User-facing convenience method for creating root observations
     #
     # @param name [String] Descriptive name for the observation

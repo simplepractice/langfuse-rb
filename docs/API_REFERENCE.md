@@ -101,6 +101,9 @@ Langfuse.observe(name, attrs = {}, as_type: :span, trace_id: nil, **attribute_ke
 Langfuse.start_observation(name, attrs = {}, as_type: :span, trace_id: nil,
                           parent_span_context: nil, start_time: nil, skip_validation: false)
 Langfuse.create_trace_id(seed: nil)
+Langfuse.current_trace_id
+Langfuse.current_observation_id
+Langfuse.update_current_observation(output: nil, metadata: nil)
 ```
 
 The first two return an observation; `observe` with a block returns the block value

@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 module Langfuse
+  CURRENT_OBSERVATION_KEY = OpenTelemetry::Context.create_key("langfuse.current_observation")
+  private_constant :CURRENT_OBSERVATION_KEY
+
   # Observation type constants
   OBSERVATION_TYPES = {
     span: "span",
@@ -255,6 +258,7 @@ module Langfuse
       parent_ctx = OpenTelemetry::Context.current
       span_ctx = OpenTelemetry::Trace.context_with_span(@otel_span, parent_context: parent_ctx)
       span_ctx = Propagation._set_langfuse_trace_id_in_baggage(trace_id, context: span_ctx)
+      span_ctx = span_ctx.set_value(CURRENT_OBSERVATION_KEY, self)
       OpenTelemetry::Context.with_current(span_ctx) { yield self }
     ensure
       safe_end

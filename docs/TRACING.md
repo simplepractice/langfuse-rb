@@ -41,6 +41,28 @@ Types are `:span`, `:generation`, `:event`, `:embedding`, `:agent`, `:tool`, `:c
 `:retriever`, `:evaluator`, and `:guardrail`. See [API Reference](API_REFERENCE.md#tracing)
 for attributes and setters. Updates after a span ends have no effect.
 
+## Active observation
+
+A helper called inside an observation block can read IDs and update the current
+observation without receiving it as an argument.
+
+```ruby
+def record_answer(answer)
+  Langfuse.update_current_observation(output: answer, metadata: { source: "cache" })
+  [Langfuse.current_trace_id, Langfuse.current_observation_id]
+end
+
+Langfuse.observe("answer-question") do |root|
+  root.start_observation("read-cache", as_type: :tool) { record_answer("blue") }
+end
+```
+
+The IDs come from the active OpenTelemetry span. Both are `nil` when tracing
+is disabled or the span context is invalid. Updates use the active Langfuse
+observation's type and masking rules. They do nothing outside a Langfuse block
+or while an unrelated OpenTelemetry span is current. Leaving a nested block
+restores the parent, even on exceptions.
+
 ## Events
 
 Standalone events end immediately. Pass their payload at creation, not in a later

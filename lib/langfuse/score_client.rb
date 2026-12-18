@@ -197,14 +197,14 @@ module Langfuse
     #     score_client.score_active_observation(name: "accuracy", value: 0.92)
     #   end
     def score_active_observation(name:, value:, comment: nil, metadata: nil, data_type: :numeric)
-      ids = extract_ids_from_active_span
-      raise ArgumentError, "No active OpenTelemetry span found" unless ids[:observation_id]
+      context = TraceId.current_span_context
+      raise ArgumentError, "No active OpenTelemetry span found" unless context
 
       create(
         name: name,
         value: value,
-        trace_id: ids[:trace_id],
-        observation_id: ids[:observation_id],
+        trace_id: context.hex_trace_id,
+        observation_id: context.hex_span_id,
         comment: comment,
         metadata: metadata,
         data_type: data_type
@@ -228,13 +228,13 @@ module Langfuse
     #     score_client.score_active_trace(name: "overall_quality", value: 5)
     #   end
     def score_active_trace(name:, value:, comment: nil, metadata: nil, data_type: :numeric)
-      ids = extract_ids_from_active_span
-      raise ArgumentError, "No active OpenTelemetry span found" unless ids[:trace_id]
+      context = TraceId.current_span_context
+      raise ArgumentError, "No active OpenTelemetry span found" unless context
 
       create(
         name: name,
         value: value,
-        trace_id: ids[:trace_id],
+        trace_id: context.hex_trace_id,
         comment: comment,
         metadata: metadata,
         data_type: data_type
@@ -393,20 +393,6 @@ module Langfuse
       raise ArgumentError, "name is required" if name.nil?
       raise ArgumentError, "name must be a String" unless name.is_a?(String)
       raise ArgumentError, "name is required" if name.empty?
-    end
-
-    # Extract trace_id and observation_id from active OTel span
-    #
-    # @return [Hash] Hash with :trace_id and :observation_id (may be nil)
-    def extract_ids_from_active_span
-      span = OpenTelemetry::Trace.current_span
-      span_context = span&.context
-      return { trace_id: nil, observation_id: nil } unless span_context&.valid?
-
-      {
-        trace_id: span_context.trace_id.unpack1("H*"),
-        observation_id: span_context.span_id.unpack1("H*")
-      }
     end
 
     # Score sampling is decided purely by the configured sampler on the trace_id hash,
