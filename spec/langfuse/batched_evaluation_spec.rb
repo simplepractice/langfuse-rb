@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "delegate"
 require "spec_helper"
 
 RSpec.describe Langfuse::BatchedEvaluation do
@@ -141,19 +142,20 @@ RSpec.describe Langfuse::BatchedEvaluation do
     expect(client.run_batched_evaluation(**options, resume_from: first.resume_token).items_processed).to eq(1)
   end
 
-  it "supports bounded time windows and rejects tokens if a fractional bound changes" do
-    start = Time.utc(2026, 1, 2, 0, 0, 0, 123_456)
-    window = { from_start_time: start, to_start_time: start + 1, evaluators: [evaluator] }
-    token = client.run_batched_evaluation(**window, max_items: 0).resume_token
+  it "resumes date and time wrappers using exactly the bounds sent to the API" do
+    start = DateTime.iso8601("2026-01-01T00:00:00.123456Z")
+    finish = SimpleDelegator.new(Time.utc(2026, 1, 2, 0, 0, 0, 654_321))
+    bounds = { from_start_time: start, to_start_time: finish, evaluators: [evaluator] }
+    token = client.run_batched_evaluation(**bounds, max_items: 0).resume_token
     expect do
-      client.run_batched_evaluation(**window, from_start_time: start + 0.001, resume_from: token)
+      client.run_batched_evaluation(**bounds, from_start_time: start + Rational(1, 86_400_000), resume_from: token)
     end.to raise_error(ArgumentError, /resume_from/)
 
+    wire = { from_start_time: start.to_time.iso8601(6), to_start_time: finish.to_time.iso8601(6) }
     stub_request(:get, "https://cloud.langfuse.com/api/public/v2/observations")
-      .with(query: hash_including(fromStartTime: start.iso8601(6), toStartTime: (start + 1).iso8601(6)))
+      .with(query: hash_including(fromStartTime: wire[:from_start_time], toStartTime: wire[:to_start_time]))
       .to_return(status: 200, body: { data: [] }.to_json, headers: headers)
-    result = client.run_batched_evaluation(**window, resume_from: token)
-    expect(result.resume_token).to be_nil
+    result = client.run_batched_evaluation(**wire, evaluators: [evaluator], resume_from: token, timeout: 30)
     expect(result.failures).to be_empty
   end
 

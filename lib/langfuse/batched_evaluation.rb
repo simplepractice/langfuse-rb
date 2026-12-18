@@ -24,7 +24,7 @@ module Langfuse
     # @api private
     def run(limit:, max_items:, resume_from:, **filters)
       validate_options!(max_items, filters)
-      filters[:fields] ||= "core,basic,io,metadata"
+      filters = observation_query(filters)
       @checkpoint = EvaluationCheckpoint.new(@client.config, filters, @evaluators.size, resume_from)
       pages = @client.each_observation_page(**filters, limit: limit, cursor: @checkpoint.cursor)
       return result(@checkpoint.token) if max_items&.zero?
@@ -48,6 +48,16 @@ module Langfuse
         break if @items_processed == max_items
       end
       result(@checkpoint.cursor && @checkpoint.token)
+    end
+
+    # Bind the checkpoint to the same wire timestamps as the page requests.
+    # @api private
+    def observation_query(filters)
+      filters.merge(
+        fields: filters[:fields] || "core,basic,io,metadata",
+        from_start_time: ObservationPages.time_bound(filters[:from_start_time]),
+        to_start_time: ObservationPages.time_bound(filters[:to_start_time])
+      )
     end
 
     def validate_options!(max_items, filters)

@@ -11,8 +11,8 @@ module Langfuse
     attr_reader :cursor, :timestamp
 
     def initialize(config, filters, evaluator_count, token)
-      query = filters.transform_values { |value| value.is_a?(Time) ? value.iso8601(9) : value }
-      scope = [config.base_url, config.public_key, config.environment, query.sort, evaluator_count]
+      query = filters.except(:timeout).compact.sort
+      scope = [config.base_url, config.public_key, config.environment, query, evaluator_count]
       @scope = Digest::SHA256.hexdigest(JSON.generate(scope))
       @confirmed = Set.new
       if token.nil?
