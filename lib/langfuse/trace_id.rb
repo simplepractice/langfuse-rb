@@ -25,6 +25,12 @@ module Langfuse
     private_constant :TRACE_ID_PATTERN, :INVALID_TRACE_ID
 
     class << self
+      # @api private
+      def current_span_context
+        context = OpenTelemetry::Trace.current_span&.context
+        context if context&.valid?
+      end
+
       # Generate a W3C trace ID (32 lowercase hex chars).
       #
       # With no seed, delegates to OpenTelemetry's random trace ID generator.
