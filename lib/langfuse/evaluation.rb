@@ -59,6 +59,32 @@ module Langfuse
         config_id: @config_id, metadata: @metadata }.compact
     end
 
+    # Experiments warn and skip unsupported entries. A resumable job must be able to reject them.
+    # @api private
+    def self.normalize(result)
+      return [] if result.nil?
+
+      entries = result.is_a?(Array) ? result : [result]
+      entries.filter_map do |entry|
+        case entry
+        when Evaluation then entry
+        when Hash then from_hash(entry)
+        else
+          raise ArgumentError, "Unsupported evaluation: #{entry.class}" unless block_given?
+
+          yield entry
+          nil
+        end
+      end
+    end
+
+    def self.from_hash(hash)
+      h = hash.transform_keys(&:to_sym)
+      new(name: h[:name], value: h[:value], comment: h[:comment], data_type: h.fetch(:data_type, :numeric),
+          config_id: h[:config_id], metadata: h[:metadata])
+    end
+    private_class_method :from_hash
+
     private
 
     def validate_value!(value, data_type)

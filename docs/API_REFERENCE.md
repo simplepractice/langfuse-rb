@@ -217,6 +217,7 @@ client.list_observations(
 )
 
 client.each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
+client.run_batched_evaluation(evaluators:, limit: 50, max_items: nil, resume_from: nil, **filters, &mapper)
 
 client.query_metrics(query:)
 
@@ -242,6 +243,9 @@ returns an Enumerator. `max_items:` limits the total rows per call.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.
+
+[Batched evaluation](DATA_ACCESS.md#evaluate-stored-observations) scores stored outputs.
+It returns `items_processed`, `scores_created`, `failures`, and `resume_token`.
 
 Score filters use comma-separated strings for IDs, names, types, sources, and
 environments. `fields` adds `details`, `subject`, or `annotation` to core fields.

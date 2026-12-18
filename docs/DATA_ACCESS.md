@@ -56,6 +56,51 @@ and time bounds. A repeated cursor raises `Langfuse::ApiError`.
 Each page has a 60-second read timeout. Set `timeout:` in seconds or pass `nil`
 to use the client timeout. See [retry behavior](ERROR_HANDLING.md#delivery-and-retries).
 
+## Evaluate stored observations
+
+Score existing outputs without rerunning a task or creating observations.
+Pass a trace ID or both time bounds. The mapper receives a string-keyed row
+and returns keyword arguments for the evaluators.
+
+```ruby
+client = Langfuse.client
+length = ->(text:) { { name: "answer_length", value: text.length } }
+options = { trace_id: trace_id, type: "GENERATION", evaluators: [length], limit: 50 }
+mapper = ->(row) { { text: JSON.parse(row.fetch("output")) } } # Stored JSON string
+result = client.run_batched_evaluation(**options, max_items: 100, &mapper)
+```
+
+Without a mapper, evaluators receive `input:`, `output:`, `metadata:`, and
+`expected_output: nil`. Input and output are raw API values. Return an
+[experiment evaluation](EXPERIMENTS.md#evaluators), an array, or `nil` to skip
+scoring. The default fields are `core,basic,io,metadata`. Use individual
+observation filters. The structured `filter:` can override query bounds and
+is unavailable here.
+
+`limit:` sets the page size. `max_items:` bounds the items processed in one
+call. Each score is written synchronously to the original trace and observation.
+The first read, mapping, evaluation, or write failure stops the call.
+Check `result.failures` for the error and the affected IDs, when available.
+`items_processed` counts completed rows and `scores_created` counts acknowledged
+writes in this call, including retries.
+
+### Resume a batch
+
+Save the opaque `resume_token` when a call stops early. To save a starting
+checkpoint before any writes, call with `max_items: 0`. Once the cause of a
+failure is fixed, resume with the same query, credentials and evaluators.
+
+```ruby
+if result.resume_token
+  result = client.run_batched_evaluation(**options, resume_from: result.resume_token, &mapper)
+end
+```
+
+The token contains a cursor, completed IDs on the current page, and the run's
+score identity and timestamp. A partial row can run again. Keep evaluator order,
+score names and result order stable so retries reuse score IDs. Use callbacks
+that are safe to repeat. Starting without a token creates a new evaluation run.
+
 ## Query Metrics
 
 Use server-side metrics when you need an aggregate rather than individual records:
