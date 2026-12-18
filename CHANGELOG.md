@@ -9,9 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
-- Pass `experiment_id:` to `run_experiment` to share a run across workers. Each item reports its experiment ID, even on failure. Use `result.experiment_url` or `client.experiment_url(id)` to open the results (#136).
-- Read [experiments and items](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items`. Both require `from_start_time:` and paginate by cursor (#136).
-- Retry a failed project lookup with `client.project_id(retry_if_missing: true)` (#136).
+- Share an experiment across workers with `experiment_id:`. Open `result.experiment_url` or [read results](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items` (#136).
 - Pass `input_schema:` and `expected_output_schema:` to `create_dataset` to validate item writes on the server (#137).
 - Pin [dataset items](docs/DATASETS.md#schemas-and-historical-items) with `version:` on `get_dataset` or `list_dataset_items`. Each page uses the same timestamp. Future timestamps raise `ArgumentError` (#137).
 - Use `dataset_version:` to select a snapshot by dataset name or verify items passed as `data:`. The SDK sends the snapshot with experiment item roots and legacy run links (#137).
@@ -21,9 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).
 - Inbound Langfuse baggage entries that are not valid UTF-8 are dropped instead of failing the export batch (#133).
-- `run_experiment` writes items through OpenTelemetry only. For hosted runs, `dataset_run_id` and `dataset_run_url` now point to the experiment. Legacy dataset run reads exclude these results. Explicit `item.link` and `item.run` calls are unchanged (#136).
-- Reusing a run name in the same project and dataset appends items and scores to one experiment. A failed project lookup generates a fresh ID. A missing or empty run name defaults to the experiment name plus a timestamp with microseconds (#136).
-- Local runs now persist run scores. Mixed inputs create separate experiments by default. The first hosted dataset determines the result ID and which items run evaluators receive (#136).
+- `run_experiment` now saves run scores for local data. Reusing a run name on the same hosted dataset appends results to one experiment. Use the experiment methods to read these results. Legacy dataset run methods only show explicit links (#136).
 
 ## [0.12.4] - 2026-10-12
 

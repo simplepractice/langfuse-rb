@@ -163,8 +163,7 @@ Reapply any explicit settings before use.
 
 After Ruby `fork`, the child starts with a new score queue and synchronization
 state. Parent-owned queued scores are discarded in the child to prevent duplicate
-submission. The child keeps cached project IDs and prompts. It can start its own
-project lookup while the parent is still fetching an ID. OpenTelemetry and the
+submission. In-memory prompt values remain available. OpenTelemetry and the
 background refresh pool reset their own worker state. Each process owns its shutdown.
 
 ## Process Exit

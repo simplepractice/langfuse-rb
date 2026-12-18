@@ -354,7 +354,7 @@ RSpec.describe Langfuse::ExperimentRunner do
       end
 
       it "rejects blank or non-string IDs before running any tasks" do
-        ["", "  ", 123, false].each do |invalid|
+        ["", "  ", "\u00A0", " \u3000\t", 123, false].each do |invalid|
           expect do
             described_class.new(client: mock_client, name: "test", items: dataset_items,
                                 task: ->(_) { raise "unexpected" }, experiment_id: invalid)

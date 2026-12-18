@@ -14,7 +14,7 @@ module Langfuse
     # @return [nil]
     # @raise [ArgumentError] if the supplied ID is not a nonblank string
     def self.validate_experiment_id!(id)
-      return if id.nil? || (id.is_a?(String) && !id.strip.empty?)
+      return if id.nil? || (id.is_a?(String) && id.match?(/[^[:space:]\x00]/))
 
       raise ArgumentError, "experiment_id must be a non-empty string"
     end

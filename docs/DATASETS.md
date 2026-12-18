@@ -139,12 +139,10 @@ but does not expose the stored version for legacy links.
 
 ## Manage Runs
 
-`item.link` and `item.run` create legacy links. Langfuse Cloud accepts these
-writes but returns HTTP 410 (`Langfuse::ApiError`) for `get_dataset_run` and
-`list_dataset_runs`. Linked runs do not appear in experiment queries.
-
-Use [`run_experiment` and the experiment read methods](EXPERIMENTS.md#resume-and-read-results)
-for new runs. Servers with v3 read endpoints can still query legacy runs.
+Use [experiment queries](EXPERIMENTS.md#resume-and-read-results) for `run_experiment`
+results. The methods below apply to legacy links from `item.link` and `item.run`.
+Langfuse Cloud accepts links but returns HTTP 410 for `get_dataset_run` and
+`list_dataset_runs`.
 
 ```ruby
 run = client.get_dataset_run(dataset_name: "qa-eval", run_name: "qa-v2")
