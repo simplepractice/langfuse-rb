@@ -678,6 +678,23 @@ module Langfuse
       nil
     end
 
+    # Evaluate stored observations and write scores to their original IDs.
+    #
+    # @param evaluators [Array<#call>] Keyword callables returning the same results as experiment evaluators
+    # @param limit [Integer] Page size, from 1 to 1000
+    # @param max_items [Integer, nil] Maximum observations to process in this call
+    # @param resume_from [String, nil] Token from a previous call with the same query and evaluators
+    # @param filters [Hash] Observation filters including trace_id or both time bounds. Excludes filter and cursor.
+    # @yieldparam observation [Hash] Stored observation with string keys and raw input and output
+    # @yieldreturn [Hash] Keyword arguments for each evaluator
+    # @return [BatchedEvaluation::Result] Counts for this call, failures and an optional resume token
+    # @raise [ArgumentError] for invalid arguments, an unbounded query or an incompatible token
+    def run_batched_evaluation(evaluators:, limit: 50, max_items: nil, resume_from: nil, **filters, &mapper)
+      BatchedEvaluation.new(self, evaluators, &mapper).run(
+        limit: limit, max_items: max_items, resume_from: resume_from, **filters
+      )
+    end
+
     # Run an experiment against local data or a named dataset
     #
     # @param name [String] Experiment/run name (required)

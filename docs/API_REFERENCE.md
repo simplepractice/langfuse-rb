@@ -223,6 +223,7 @@ client.list_observations(
 )
 
 client.each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
+client.run_batched_evaluation(evaluators:, limit: 50, max_items: nil, resume_from: nil, **filters, &mapper)
 
 client.query_metrics(query:)
 
@@ -245,6 +246,12 @@ filters at the backend. `expand_metadata` is a comma-separated list of metadata 
 
 [`each_observation_page`](DATA_ACCESS.md#cursor-pagination) yields pages or
 returns an Enumerator. `max_items:` limits the total rows per call.
+
+[`run_batched_evaluation`](DATA_ACCESS.md#evaluate-stored-observations) accepts
+observation filters except `filter:` and `cursor:`. The result includes
+`items_processed`, `scores_created`, `failures`, and `resume_token`. Each failure
+provides `error` and, when available, `trace_id` and `observation_id`. An invalid
+or mismatched resume token raises `ArgumentError`.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.

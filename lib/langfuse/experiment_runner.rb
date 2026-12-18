@@ -337,36 +337,10 @@ module Langfuse
 
     # @api private
     def normalize_evaluator_result(result, source:)
-      return [] if result.nil?
-      return [result] if result.is_a?(Evaluation)
-      return [hash_to_evaluation(result)] if result.is_a?(Hash)
-      return normalize_evaluation_array(result, source) if result.is_a?(Array)
-
-      @logger.warn("#{source} returned unsupported result type: #{result.class}")
-      []
-    end
-
-    # @api private
-    def normalize_evaluation_array(result, source)
-      result.each_with_object([]) do |entry, evaluations|
-        if entry.is_a?(Evaluation)
-          evaluations << entry
-        elsif entry.is_a?(Hash)
-          evaluations << hash_to_evaluation(entry)
-        else
-          @logger.warn("#{source} returned non-Evaluation entry: #{entry.class}")
-        end
+      Evaluation.normalize(result) do |entry|
+        kind = result.is_a?(Array) ? "non-Evaluation entry" : "unsupported result type"
+        @logger.warn("#{source} returned #{kind}: #{entry.class}")
       end
-    end
-
-    # @api private
-    def hash_to_evaluation(hash)
-      h = hash.transform_keys(&:to_sym)
-      Evaluation.new(
-        name: h[:name], value: h[:value],
-        comment: h[:comment], data_type: h.fetch(:data_type, :numeric),
-        config_id: h[:config_id], metadata: h[:metadata]
-      )
     end
 
     # @api private

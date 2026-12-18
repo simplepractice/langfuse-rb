@@ -52,22 +52,26 @@ module Langfuse
       end
     end
 
+    # Time wrappers can omit fractions from iso8601. Keep date-only bounds as dates.
+    # @api private
+    def self.time_bound(value)
+      if value.respond_to?(:to_time) && value.respond_to?(:hour)
+        time = value.to_time
+        time.iso8601(time.subsec.zero? ? 0 : 6)
+      elsif value.respond_to?(:iso8601)
+        value.iso8601
+      else
+        value
+      end
+    end
+
     private
 
     def build_observations_params(**options)
       map_query_params(OBSERVATION_QUERY_PARAMS, options).merge(
-        fromStartTime: observation_time(options[:from_start_time]),
-        toStartTime: observation_time(options[:to_start_time])
+        fromStartTime: ObservationPages.time_bound(options[:from_start_time]),
+        toStartTime: ObservationPages.time_bound(options[:to_start_time])
       ).compact
-    end
-
-    # Time wrappers can omit fractions from iso8601. Keep date-only bounds as dates.
-    # @api private
-    def observation_time(value)
-      return format_query_time(value) unless value.respond_to?(:to_time) && value.respond_to?(:hour)
-
-      time = value.to_time
-      time.iso8601(time.subsec.zero? ? 0 : 6)
     end
 
     # Checked before an Enumerator is returned, so a bad call fails where it is written.

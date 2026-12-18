@@ -56,6 +56,32 @@ and time bounds. A repeated cursor raises `Langfuse::ApiError`.
 Each page has a 60-second read timeout. Set `timeout:` in seconds or pass `nil`
 to use the client timeout. See [retry behavior](ERROR_HANDLING.md#delivery-and-retries).
 
+## Evaluate Stored Observations
+
+Score existing observations without rerunning the task. Enable tracing and
+pass `trace_id:` or both `from_start_time:` and `to_start_time:`.
+
+```ruby
+has_output = ->(output:, **) { { name: "has_output", value: !output.nil?, data_type: :boolean } }
+result = Langfuse.client.run_batched_evaluation(
+  trace_id: trace_id, evaluators: [has_output], max_items: 100
+)
+```
+
+Evaluators receive `input:`, `output:`, `metadata:`, and `expected_output: nil`.
+Use `JSON.parse` to decode stored input and output when present. To customize
+the arguments, pass a block that maps each observation to a hash of keywords.
+Evaluators return the same [score formats as experiment evaluators](EXPERIMENTS.md#evaluators).
+
+`limit:` sets the page size. `max_items:` caps observations per call.
+The first failure stops the batch. Check `result.failures` and fix any error
+before resuming.
+
+If `result.resume_token` is present, pass it as `resume_from:` in the same
+project with the same filters and evaluators. A partially scored observation
+can run again. Keep evaluator order, score names, and result order stable
+to avoid duplicate scores. Omitting the token starts a new run.
+
 ## Query Metrics
 
 Use server-side metrics when you need an aggregate rather than individual records:
