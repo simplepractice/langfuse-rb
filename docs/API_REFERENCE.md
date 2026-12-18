@@ -241,11 +241,14 @@ filters at the backend. `expand_metadata` is a comma-separated list of metadata 
 [`each_observation_page`](DATA_ACCESS.md#cursor-pagination) yields pages or
 returns an Enumerator. `max_items:` limits the total rows per call.
 
+[`run_batched_evaluation`](DATA_ACCESS.md#evaluate-stored-observations) accepts
+observation filters except `filter:` and `cursor:`. The result includes
+`items_processed`, `scores_created`, `failures`, and `resume_token`. Each failure
+provides `error` and, when available, `trace_id` and `observation_id`. An invalid
+or mismatched resume token raises `ArgumentError`.
+
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.
-
-[Batched evaluation](DATA_ACCESS.md#evaluate-stored-observations) scores stored outputs.
-It returns `items_processed`, `scores_created`, `failures`, and `resume_token`.
 
 Score filters use comma-separated strings for IDs, names, types, sources, and
 environments. `fields` adds `details`, `subject`, or `annotation` to core fields.

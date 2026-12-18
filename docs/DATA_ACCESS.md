@@ -56,56 +56,31 @@ and time bounds. A repeated cursor raises `Langfuse::ApiError`.
 Each page has a 60-second read timeout. Set `timeout:` in seconds or pass `nil`
 to use the client timeout. See [retry behavior](ERROR_HANDLING.md#delivery-and-retries).
 
-## Evaluate stored observations
+## Evaluate Stored Observations
 
-Score existing outputs without rerunning a task or creating observations.
-Pass a trace ID or both time bounds. The mapper receives a string-keyed row
-and returns keyword arguments for the evaluators.
-
-```ruby
-client = Langfuse.client
-length = ->(text:) { { name: "answer_length", value: text.length } }
-options = { trace_id: trace_id, type: "GENERATION", evaluators: [length], limit: 50 }
-mapper = ->(row) { { text: JSON.parse(row.fetch("output")) } } # Stored JSON string
-result = client.run_batched_evaluation(**options, max_items: 100, &mapper)
-```
-
-Without a mapper, evaluators receive `input:`, `output:`, `metadata:`, and
-`expected_output: nil`. Input and output are raw API values. Return an
-[experiment evaluation](EXPERIMENTS.md#evaluators), an array, or `nil` to skip
-scoring. The default fields are `core,basic,io,metadata`. Use individual
-observation filters. The structured `filter:` can override query bounds and
-is unavailable here.
-
-`limit:` sets the page size. `max_items:` bounds the items processed in one
-call. Each score is written synchronously to the original trace and observation.
-Scoring requires tracing to be enabled. If it is disabled, the call returns
-a configuration failure before fetching rows or running your callbacks.
-You can still request a starting checkpoint with `max_items: 0`.
-
-The first read, mapping, evaluation, or write failure stops the call.
-Check `result.failures` for the error and the affected IDs, when available.
-`items_processed` counts completed rows and `scores_created` counts acknowledged
-writes in this call, including retries.
-
-### Resume a batch
-
-Save the opaque `resume_token` when a call stops early. To save a starting
-checkpoint before any writes, call with `max_items: 0`. Once the cause of a
-failure is fixed, resume with the same query, credentials and evaluators.
+Score existing observations without rerunning the task. Enable tracing and
+pass `trace_id:` or both `from_start_time:` and `to_start_time:`.
 
 ```ruby
-if result.resume_token
-  result = client.run_batched_evaluation(**options, resume_from: result.resume_token, &mapper)
-end
+has_output = ->(output:, **) { { name: "has_output", value: !output.nil?, data_type: :boolean } }
+result = Langfuse.client.run_batched_evaluation(
+  trace_id: trace_id, evaluators: [has_output], max_items: 100
+)
 ```
 
-The token contains a cursor, completed IDs from a partial page, and the run's
-score identity and timestamp. If a page comes back shorter or you reduce
-`limit:`, the runner skips those completed IDs across pages. A partial row
-can run again. Keep evaluator order,
-score names and result order stable so retries reuse score IDs. Use callbacks
-that are safe to repeat. Starting without a token creates a new evaluation run.
+Evaluators receive `input:`, `output:`, `metadata:`, and `expected_output: nil`.
+Use `JSON.parse` to decode stored input and output when present. To customize
+the arguments, pass a block that maps each observation to a hash of keywords.
+Evaluators return the same [score formats as experiment evaluators](EXPERIMENTS.md#evaluators).
+
+`limit:` sets the page size. `max_items:` caps observations per call.
+The first failure stops the batch. Check `result.failures` and fix any error
+before resuming.
+
+If `result.resume_token` is present, pass it as `resume_from:` in the same
+project with the same filters and evaluators. A partially scored observation
+can run again. Keep evaluator order, score names, and result order stable
+to avoid duplicate scores. Omitting the token starts a new run.
 
 ## Query Metrics
 
