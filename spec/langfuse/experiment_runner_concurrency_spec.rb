@@ -245,26 +245,36 @@ RSpec.describe Langfuse::ExperimentRunner do
     expect(sibling).not_to be_alive
   end
 
-  it "joins in-flight workers and abandons queued items on an unexpected failure" do
+  it "finishes the claimed sibling and its score after observing a fatal failure" do
     started = Queue.new
-    sibling = nil
-    failing = Queue.new
+    workers = []
+    evaluator = ->(output:, **) { { name: "completed", value: output } }
     task = lambda do |item|
-      if item.input.zero?
-        sibling = started.pop(timeout: 5)
-        failing << Thread.current
-        raise LoadError, "missing dependency"
+      gate = Queue.new
+      started << gate
+      raise LoadError, "missing dependency" if gate.pop(timeout: 5) == :fail
+
+      item.input
+    end
+    experiment = runner(task: task, evaluators: [evaluator])
+
+    # Park each worker inside its task. Release the sibling only when the caller
+    # waits for it, after collecting the first worker's failure.
+    allow(experiment).to receive(:start_worker).and_wrap_original do |start, *args|
+      worker = start.call(*args)
+      gate = started.pop(timeout: 5)
+      action = workers.empty? ? :fail : :finish
+      workers << worker
+      allow(worker).to receive(:value).and_wrap_original do |wait|
+        gate << action
+        wait.call
       end
-      started << Thread.current
-      # Let the in-flight item return only after the failing worker has exited.
-      failing.pop(timeout: 5).join if item.input == 1
-    rescue LoadError
-      raise if item.input.zero?
+      worker
     end
 
-    expect { runner(task: task).execute(max_concurrency: 2) }.to raise_error(LoadError, "missing dependency")
-    expect(started.size).to eq(0)
-    expect(sibling).to be_a(Thread)
-    expect(sibling).not_to be_alive
+    expect { experiment.execute(max_concurrency: 2) }.to raise_error(LoadError, "missing dependency")
+    expect(client).to have_received(:create_score).once.with(hash_including(name: "completed", value: 1))
+    expect(started).to be_empty
+    expect(workers).to all(satisfy { |worker| !worker.alive? })
   end
 end
