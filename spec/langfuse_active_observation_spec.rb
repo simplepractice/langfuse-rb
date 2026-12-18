@@ -18,7 +18,8 @@ RSpec.describe Langfuse do
 
   it "returns nil IDs when tracing is disabled even with a valid external span" do
     described_class.configuration.tracing_enabled = false
-    OpenTelemetry.tracer_provider.tracer("external").in_span("operation") do
+    OpenTelemetry.tracer_provider.tracer("external").in_span("operation") do |span|
+      expect(span.context).to be_valid
       expect(current_ids).to eq([nil, nil])
     end
   end
@@ -32,8 +33,67 @@ RSpec.describe Langfuse do
         end
       end.to raise_error(IOError)
       expect(current_ids).to eq([root.trace_id, root.id])
+      described_class.update_current_observation(output: "restored")
+      expect(root.otel_span.to_span_data.attributes.fetch("langfuse.observation.output")).to eq('"restored"')
     end
     expect(current_ids).to eq([nil, nil])
+  end
+
+  it "distinguishes false output from an omitted output on the active observation" do
+    described_class.observe("decision", output: true) do |obs|
+      described_class.update_current_observation(output: false)
+      described_class.update_current_observation(metadata: { source: "rule" })
+
+      encoded = obs.otel_span.to_span_data.attributes.fetch("langfuse.observation.output")
+      expect(JSON.parse(encoded)).to be(false)
+    end
+  end
+
+  it "returns nil and does not expose the mutable observation" do
+    expect(described_class.update_current_observation).to be_nil
+    described_class.observe("root") do
+      expect(described_class.update_current_observation(output: "saved")).to be_nil
+    end
+  end
+
+  it "reads manually activated IDs without redirecting a write to either span" do
+    described_class.observe("root") do |root|
+      manual = root.start_observation("manual", as_type: :generation)
+      OpenTelemetry::Trace.with_span(manual.otel_span) do
+        expect(current_ids).to eq([root.trace_id, manual.id])
+        described_class.update_current_observation(output: "ignored")
+      end
+      [root, manual].each do |obs|
+        expect(obs.otel_span.to_span_data.attributes).not_to have_key("langfuse.observation.output")
+      end
+    ensure
+      manual&.end
+    end
+  end
+
+  it "isolates interleaved fibers and merges JSON metadata on their own observations" do
+    described_class.configuration.metadata_encoding = :json
+    fibers = %w[first second].map do |name|
+      Fiber.new do
+        described_class.observe(name, metadata: { phase: "open" }) do |obs|
+          Fiber.yield
+          expect(current_ids).to eq([obs.trace_id, obs.id])
+          described_class.update_current_observation(metadata: { name: name })
+          text = obs.otel_span.to_span_data.attributes.fetch("langfuse.observation.metadata")
+          expect(JSON.parse(text)).to eq("phase" => "open", "name" => name)
+        end
+      end
+    end
+    2.times { fibers.each(&:resume) }
+    expect(current_ids).to eq([nil, nil])
+  end
+
+  it "skips updates when tracing is disabled inside an active block" do
+    described_class.observe("root") do |obs|
+      described_class.configuration.tracing_enabled = false
+      described_class.update_current_observation(output: "ignored")
+      expect(obs.otel_span.to_span_data.attributes).not_to have_key("langfuse.observation.output")
+    end
   end
 
   it "uses the generation's type and masking without updating the parent" do
@@ -65,6 +125,7 @@ RSpec.describe Langfuse do
       other = Thread.new do
         described_class.observe("other") do |inner|
           described_class.update_current_observation(output: "other")
+          expect(inner.otel_span.to_span_data.attributes.fetch("langfuse.observation.output")).to eq('"other"')
           [current_ids, [inner.trace_id, inner.id]]
         end
       end

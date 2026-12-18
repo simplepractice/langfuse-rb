@@ -57,11 +57,15 @@ Langfuse.observe("answer-question") do |root|
 end
 ```
 
-The IDs come from the active OpenTelemetry span. Both are `nil` when tracing
-is disabled or the span context is invalid. Updates use the active Langfuse
-observation's type and masking rules. They do nothing outside a Langfuse block
-or while an unrelated OpenTelemetry span is current. Leaving a nested block
-restores the parent, even on exceptions.
+The IDs come from the OpenTelemetry span active in the current fiber. Both
+are `nil` when tracing is disabled or the span context is invalid. Leaving a
+nested block restores the parent, even on exceptions.
+
+`update_current_observation` returns `nil`. It updates only the observation
+activated by a Langfuse block, using its type and masking rules. An external
+span or a manual observation activated with `OpenTelemetry::Trace.with_span`
+can supply the current IDs, but the helper skips the write. Call
+`manual.update(output: answer)` on the manual observation itself.
 
 ## Events
 

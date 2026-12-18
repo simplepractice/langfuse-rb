@@ -564,8 +564,8 @@ module Langfuse
     #
     # @param output [Object, nil] Output to record
     # @param metadata [Hash, nil] Metadata to merge
-    # @return [void] Does nothing outside an active Langfuse observation
-    # @raise [TypeError] if the supplied attributes cannot be encoded
+    # @return [nil] Updates only observations activated by a Langfuse block
+    # @raise [ConfigurationError] if configuration cannot be initialized
     def update_current_observation(output: nil, metadata: nil)
       return unless configuration.trace_export_enabled?
 
@@ -574,6 +574,7 @@ module Langfuse
       return unless observation && observation.otel_span.equal?(OpenTelemetry::Trace.current_span)
 
       observation.update(output: output, metadata: metadata)
+      nil
     end
 
     # User-facing convenience method for creating root observations
