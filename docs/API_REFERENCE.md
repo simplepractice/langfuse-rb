@@ -117,6 +117,9 @@ be combined with `parent_span_context`. Explicit trace IDs start new roots.
 `create_trace_id` returns a random ID or one derived deterministically from `seed`.
 Types and context behavior are described in [Tracing](TRACING.md).
 
+`current_trace_id` and `current_observation_id` return lowercase hexadecimal
+strings or `nil`. `update_current_observation` returns `nil`.
+
 ### Observation Objects
 
 ```ruby

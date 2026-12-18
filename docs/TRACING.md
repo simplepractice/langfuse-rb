@@ -41,31 +41,22 @@ Types are `:span`, `:generation`, `:event`, `:embedding`, `:agent`, `:tool`, `:c
 `:retriever`, `:evaluator`, and `:guardrail`. See [API Reference](API_REFERENCE.md#tracing)
 for attributes and setters. Updates after a span ends have no effect.
 
-## Active observation
+## Active Observation
 
-A helper called inside an observation block can read IDs and update the current
-observation without receiving it as an argument.
+Use `Langfuse.current_trace_id` and `Langfuse.current_observation_id` to read
+the active span's IDs. Both return `nil` when tracing is disabled or no valid
+span is active.
+
+A helper can update the current observation without taking a span argument.
 
 ```ruby
-def record_answer(answer)
+def record_cache_hit(answer)
   Langfuse.update_current_observation(output: answer, metadata: { source: "cache" })
-  [Langfuse.current_trace_id, Langfuse.current_observation_id]
-end
-
-Langfuse.observe("answer-question") do |root|
-  root.start_observation("read-cache", as_type: :tool) { record_answer("blue") }
 end
 ```
 
-The IDs come from the OpenTelemetry span active in the current fiber. Both
-are `nil` when tracing is disabled or the span context is invalid. Leaving a
-nested block restores the parent, even on exceptions.
-
-`update_current_observation` returns `nil`. It updates only the observation
-activated by a Langfuse block, using its type and masking rules. An external
-span or a manual observation activated with `OpenTelemetry::Trace.with_span`
-can supply the current IDs, but the helper skips the write. Call
-`manual.update(output: answer)` on the manual observation itself.
+Updates apply only when a Langfuse block's observation is current. Leaving
+a nested block restores the parent. For manual observations, use `span.update`.
 
 ## Events
 
