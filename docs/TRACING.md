@@ -22,7 +22,13 @@ end
 
 `Langfuse.observe` and `observation.start_observation` make the observation current
 inside the block, return the block value, and end the span even if the block raises.
-Exceptions are recorded and re-raised. Without a block, end the observation yourself:
+
+If a `StandardError` escapes either block, Langfuse marks the observation
+`ERROR` and re-raises the same exception. It preserves your `status_message`
+or uses the exception class by default. Automatic error reporting omits the
+exception message and backtrace.
+
+Without a block, end the observation yourself:
 
 ```ruby
 span = Langfuse.start_observation("process-document", { input: document_id })
