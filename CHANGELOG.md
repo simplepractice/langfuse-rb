@@ -10,12 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Use [`each_observation_page`](docs/DATA_ACCESS.md#cursor-pagination) to scan observations and resume with a cursor. Observation reads preserve fractional seconds. Scans default to a 60-second read timeout and require `faraday-retry` 2.2 or later (#134).
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
+- Share an experiment across workers with `experiment_id:`. Open `result.experiment_url` or [read results](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items` (#136).
+- Validate dataset items with `input_schema:` and `expected_output_schema:`. Pin [dataset reads and experiments](docs/DATASETS.md#schemas-and-historical-items) to a timestamp with `version:` and `dataset_version:` (#137).
 
 ### Changed
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).
 - Metadata values now follow the Python and JavaScript SDK rules in both encodings: `NaN` and infinities are sent as strings, and integers outside ±(2^53 − 1) are sent as decimal strings (#133).
 - A legacy metadata array that cannot be JSON-encoded is now sent as `<failed to serialize>` with a warning. It was omitted without a log line before (#133).
 - Inbound Langfuse baggage entries that are not valid UTF-8 are dropped instead of failing the export batch (#133).
+- `run_experiment` now saves run scores for local data. Reusing a run name on the same hosted dataset appends results to one experiment. Use the experiment methods to read these results. Legacy dataset run methods only show explicit links (#136).
 
 ## [0.12.4] - 2026-10-12
 

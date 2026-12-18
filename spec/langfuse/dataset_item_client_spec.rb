@@ -160,6 +160,7 @@ RSpec.describe Langfuse::DatasetItemClient do
     it "delegates to client.create_dataset_run_item" do
       expect(mock_client).to receive(:create_dataset_run_item).with(
         dataset_item_id: "item-123",
+        dataset_version: nil,
         run_name: "my-run",
         trace_id: "trace-abc",
         observation_id: nil,
@@ -172,6 +173,7 @@ RSpec.describe Langfuse::DatasetItemClient do
     it "passes optional parameters" do
       expect(mock_client).to receive(:create_dataset_run_item).with(
         dataset_item_id: "item-123",
+        dataset_version: nil,
         run_name: "my-run",
         trace_id: "trace-abc",
         observation_id: "obs-def",

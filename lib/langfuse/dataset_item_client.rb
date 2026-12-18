@@ -24,6 +24,12 @@ module Langfuse
     # @return [String] Identifier of the parent dataset
     attr_reader :dataset_id
 
+    # @return [Time, nil] UTC timestamp of the selected dataset snapshot
+    def dataset_version = DatasetVersion.parse(@dataset_version)
+
+    # @return [Time, nil] Timestamp of this item's revision, when returned by the API
+    attr_reader :version
+
     # @return [Object, nil] Input data for the dataset item
     attr_reader :input
 
@@ -51,11 +57,14 @@ module Langfuse
     # Initialize a new dataset item client from API response data
     #
     # @param item_data [Hash] Raw item data from the API (string keys)
+    # @param dataset_version [Time, nil] Selected dataset snapshot
     # @param client [Client, nil] Langfuse client for API operations
-    # @raise [ArgumentError] if item_data is not a Hash or missing required fields
-    def initialize(item_data, client: nil)
+    # @raise [ArgumentError] if item_data or the snapshot is invalid
+    def initialize(item_data, client: nil, dataset_version: nil)
       validate_item_data!(item_data)
       @id = item_data["id"]
+      @dataset_version = DatasetVersion.for_wrapper(dataset_version, client: client)
+      @version = parse_timestamp(item_data["version"])
       @dataset_id = item_data["datasetId"]
       @input = item_data["input"]
       @expected_output = item_data["expectedOutput"]
@@ -87,6 +96,7 @@ module Langfuse
       require_client!
       @client.create_dataset_run_item(
         dataset_item_id: @id,
+        dataset_version: @dataset_version,
         run_name: run_name,
         trace_id: trace_id,
         observation_id: observation_id,

@@ -10,6 +10,7 @@ require "time"
 require_relative "prompt_fetch_result"
 require_relative "prompt_cache_coordinator"
 require_relative "read_api"
+require_relative "dataset_version"
 
 module Langfuse
   # HTTP client for Langfuse API
@@ -351,24 +352,29 @@ module Langfuse
     # @param dataset_item_id [String] Dataset item ID (required)
     # @param run_name [String] Run name (required)
     # @param trace_id [String, nil] Trace ID to link
+    # @param dataset_version [Time, String, nil] Snapshot timestamp for this item
     # @param observation_id [String, nil] Observation ID to link
     # @param metadata [Hash, nil] Optional metadata
     # @param run_description [String, nil] Optional run description
     # @return [Hash] The created dataset run item data
+    # @raise [ArgumentError] for an invalid or future dataset version
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
     # @example
     #   api_client.create_dataset_run_item(dataset_item_id: "item-123", run_name: "eval-v1", trace_id: "trace-abc")
-    def create_dataset_run_item(dataset_item_id:, run_name:, trace_id: nil,
+    # rubocop:disable Metrics/ParameterLists
+    def create_dataset_run_item(dataset_item_id:, run_name:, trace_id: nil, dataset_version: nil,
                                 observation_id: nil, metadata: nil, run_description: nil)
+      snapshot = DatasetVersion.select(dataset_version)
       payload = {
-        datasetItemId: dataset_item_id, runName: run_name,
+        datasetItemId: dataset_item_id, runName: run_name, datasetVersion: DatasetVersion.format(snapshot),
         traceId: trace_id, observationId: observation_id,
         metadata: metadata, runDescription: run_description
       }.compact
       request(:post, "/api/public/dataset-run-items", body: payload)
     end
+    # rubocop:enable Metrics/ParameterLists
 
     # Fetch a dataset run by dataset and run name
     #
@@ -544,15 +550,20 @@ module Langfuse
     # @param name [String] Dataset name (required)
     # @param description [String, nil] Optional description
     # @param metadata [Hash, nil] Optional metadata hash
+    # @param input_schema [Hash, nil] JSON Schema for item inputs
+    # @param expected_output_schema [Hash, nil] JSON Schema for expected outputs
     # @return [Hash] The created dataset data
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
     # @example
     #   data = api_client.create_dataset(name: "my-dataset", description: "QA evaluation set")
-    def create_dataset(name:, description: nil, metadata: nil)
-      request(:post, "/api/public/v2/datasets",
-              body: { name: name, description: description, metadata: metadata }.compact)
+    def create_dataset(name:, description: nil, metadata: nil, input_schema: nil, expected_output_schema: nil)
+      payload = {
+        name: name, description: description, metadata: metadata,
+        inputSchema: input_schema, expectedOutputSchema: expected_output_schema
+      }.compact
+      request(:post, "/api/public/v2/datasets", body: payload)
     end
 
     # Create a new dataset item (or upsert if id is provided)
@@ -610,14 +621,16 @@ module Langfuse
     # @param limit [Integer, nil] Optional limit per page
     # @param source_trace_id [String, nil] Filter by source trace ID
     # @param source_observation_id [String, nil] Filter by source observation ID
+    # @param version [Time, String, nil] Timestamp of the item snapshot
+    # @raise [ArgumentError] for an invalid or future version
     # @return [Array<Hash>] Array of dataset item hashes
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors
     #
     # @example
     #   items = api_client.list_dataset_items(dataset_name: "my-dataset", limit: 50)
-    def list_dataset_items(**)
-      list_dataset_items_paginated(**)["data"] || []
+    def list_dataset_items(version: nil, **)
+      list_dataset_items_paginated(version: DatasetVersion.select(version), **)["data"] || []
     end
 
     # Full paginated response including "meta" for internal pagination use
@@ -625,9 +638,9 @@ module Langfuse
     # @api private
     # @return [Hash] Full response hash with "data" array and "meta" pagination info
     def list_dataset_items_paginated(dataset_name:, page: nil, limit: nil,
-                                     source_trace_id: nil, source_observation_id: nil)
+                                     source_trace_id: nil, source_observation_id: nil, version: nil)
       params = {
-        datasetName: dataset_name, page: page, limit: limit,
+        datasetName: dataset_name, page: page, limit: limit, version: DatasetVersion.format(version),
         sourceTraceId: source_trace_id, sourceObservationId: source_observation_id
       }.compact
       request(:get, "/api/public/dataset-items", params: params)
