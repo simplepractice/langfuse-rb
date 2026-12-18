@@ -329,13 +329,9 @@ Langfuse::Evaluation.new(
 )
 ```
 
-Both list methods return one page. Pass `from_start_time:` (inclusive) and
-optionally `to_start_time:` (exclusive). See [time formats and pagination](EXPERIMENTS.md#resume-and-read-results).
-
 Pass either `data:` or `dataset_name:` to `client.run_experiment`.
 `dataset.run_experiment` uses the dataset's items. Both return `ExperimentResult`.
-Evaluations expose their constructor fields and `to_h`. Use numeric, boolean or
-categorical values. See [Experiments](EXPERIMENTS.md) for evaluators and results.
+See [Experiments](EXPERIMENTS.md) for evaluators and [reading results](EXPERIMENTS.md#resume-and-read-results).
 
 ## URLs
 
@@ -347,7 +343,5 @@ client.dataset_run_url(dataset_id:, dataset_run_id:)
 client.experiment_url(experiment_id)
 ```
 
-These methods return strings, or `nil` if project lookup fails. The client caches
-the result. `project_id(retry_if_missing: true)` retries an empty or failed lookup.
-Concurrent callers share the request. URL helpers return `nil` until it succeeds.
-Creating an observation alone requires no lookup.
+These methods return `nil` if project lookup fails. Use
+`client.project_id(retry_if_missing: true)` to retry a failed lookup.
