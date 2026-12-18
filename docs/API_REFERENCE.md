@@ -312,12 +312,12 @@ and linking. See [Datasets](DATASETS.md) for object readers and error behavior.
 ```ruby
 client.run_experiment(
   name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
-  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil
+  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil, max_concurrency: 1
 )
 
 dataset.run_experiment(
   name:, task:, description: nil, evaluators: [], run_evaluators: [],
-  metadata: nil, run_name: nil, experiment_id: nil
+  metadata: nil, run_name: nil, experiment_id: nil, max_concurrency: 1
 )
 
 client.list_experiments(

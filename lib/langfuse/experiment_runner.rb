@@ -38,9 +38,20 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
+    # @param limit [Integer] Maximum number of concurrent items
+    # @return [void]
+    # @raise [ArgumentError] if the limit is not a positive integer
+    def self.validate_concurrency!(limit)
+      return if limit.is_a?(Integer) && limit.positive?
+
+      raise ArgumentError, "max_concurrency must be a positive integer"
+    end
+
+    # @param max_concurrency [Integer] Validated worker limit
     # @return [ExperimentResult]
-    def execute
-      item_results = @items.each_with_index.map { |item, index| process_item(item, index) }
+    # @raise [StandardError] if item processing fails outside a task or evaluator
+    def execute(max_concurrency: 1)
+      item_results = process_items(max_concurrency)
 
       flush_all
 
@@ -62,6 +73,44 @@ module Langfuse
     end
 
     private
+
+    def process_items(limit)
+      return @items.each_with_index.map { |item, index| process_item(item, index) } if limit == 1
+
+      workers = []
+      results = Array.new(@items.size)
+      indices = Queue.new(@items.each_index.to_a).close
+      begin
+        [limit, @items.size].min.times do
+          workers << start_worker(indices, results)
+        end
+      ensure
+        join_workers(workers)
+      end
+      results
+    end
+
+    def start_worker(indices, results)
+      Thread.new do
+        Thread.current.report_on_exception = false
+        while (index = indices.pop)
+          results[index] = process_item(@items[index], index)
+        end
+      end
+    end
+
+    # Thread#join re-raises a worker's exception. Defer it until every worker has exited,
+    # including when the caller could only start part of the pool.
+    # @api private
+    def join_workers(workers)
+      failure = nil
+      workers.each do |worker|
+        worker.join
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        failure ||= e
+      end
+      raise failure if failure
+    end
 
     def process_item(item, index)
       experiment_id = @experiment_ids.fetch(item_dataset_id(item))

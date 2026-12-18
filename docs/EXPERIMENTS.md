@@ -1,6 +1,6 @@
 # Experiments
 
-`run_experiment` executes a task sequentially over dataset or local items, records
+`run_experiment` executes a task over dataset or local items, records
 traces, runs evaluators, and attempts to deliver their scores.
 
 ## Run an Experiment
@@ -28,6 +28,22 @@ on a loaded dataset. To exclude archived items, pass `data: dataset.items.select
 
 Set `description:` and `metadata:` to describe the run. The default `run_name:`
 combines the experiment name and a timestamp.
+
+## Concurrent items
+
+The default `max_concurrency: 1` runs each item on the caller's thread. To overlap
+network requests, set a positive integer on either experiment entry point.
+
+```ruby
+result = dataset.run_experiment(
+  name: "lookup", task: ->(item) { lookup(item.input) }, max_concurrency: 4
+)
+```
+
+With a higher limit, up to that many Ruby threads run tasks and item evaluators.
+Use thread-safe callbacks and clients. Workers start with their own tracing
+context. Completion order can vary, but results follow input order. Run evaluators
+execute on the calling thread after all workers finish.
 
 ## Evaluators
 

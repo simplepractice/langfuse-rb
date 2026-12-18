@@ -2584,6 +2584,14 @@ RSpec.describe Langfuse::Client do
     context "with argument validation" do
       let(:task) { ->(_item) { "output" } }
 
+      it "validates worker limits before fetching a dataset" do
+        [0, -1, nil, "2", 1.5, false].each do |limit|
+          expect do
+            client.run_experiment(name: "test", task: task, dataset_name: "ds", max_concurrency: limit)
+          end.to raise_error(ArgumentError, /max_concurrency/)
+        end
+      end
+
       it "rejects a blank experiment ID before requesting dataset items" do
         expect do
           client.run_experiment(name: "test", task: task, dataset_name: "ds", experiment_id: " ")
