@@ -107,16 +107,18 @@ module Langfuse
     # @param run_evaluators [Array<Proc>] Evaluators for this call's dataset items. Return
     #   {Evaluation} or Array<{Evaluation}>
     # @param metadata [Hash, nil] metadata attached to each trace
+    # @param max_concurrency [Integer] Positive worker limit. Above one, tasks and item evaluators must be thread-safe.
     # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
     # @param run_name [String, nil] explicit run name (nil or "" defaults to "name - timestamp")
     # @return [ExperimentResult]
-    # @raise [ArgumentError] for invalid experiment IDs or data arguments
+    # @raise [ArgumentError] for invalid concurrency, experiment IDs or data arguments
     # @raise [ArgumentError] if client was not provided at initialization
     # rubocop:disable Metrics/ParameterLists
     def run_experiment(name:, task:, description: nil, evaluators: [], run_evaluators: [],
-                       metadata: nil, run_name: nil, experiment_id: nil)
+                       metadata: nil, run_name: nil, experiment_id: nil, max_concurrency: 1)
       raise ArgumentError, "client is required for this operation" unless @client
 
+      ExperimentRunner.validate_concurrency!(max_concurrency)
       ExperimentAttributes.validate_experiment_id!(experiment_id)
       @client.run_experiment(
         name: name,
@@ -127,7 +129,8 @@ module Langfuse
         metadata: metadata,
         description: description,
         run_name: run_name,
-        experiment_id: experiment_id
+        experiment_id: experiment_id,
+        max_concurrency: max_concurrency
       )
     end
     # rubocop:enable Metrics/ParameterLists

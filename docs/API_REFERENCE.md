@@ -101,6 +101,9 @@ Langfuse.observe(name, attrs = {}, as_type: :span, trace_id: nil, **attribute_ke
 Langfuse.start_observation(name, attrs = {}, as_type: :span, trace_id: nil,
                           parent_span_context: nil, start_time: nil, skip_validation: false)
 Langfuse.create_trace_id(seed: nil)
+Langfuse.current_trace_id
+Langfuse.current_observation_id
+Langfuse.update_current_observation(output: nil, metadata: nil)
 ```
 
 The first two return an observation; `observe` with a block returns the block value
@@ -113,6 +116,9 @@ validation bypass used internally by child observations.
 be combined with `parent_span_context`. Explicit trace IDs start new roots.
 `create_trace_id` returns a random ID or one derived deterministically from `seed`.
 Types and context behavior are described in [Tracing](TRACING.md).
+
+`current_trace_id` and `current_observation_id` return lowercase hexadecimal
+strings or `nil`. `update_current_observation` returns `nil`.
 
 ### Observation Objects
 
@@ -319,12 +325,12 @@ and linking. See [Datasets](DATASETS.md) for object readers and error behavior.
 ```ruby
 client.run_experiment(
   name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
-  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil
+  evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil, max_concurrency: 1
 )
 
 dataset.run_experiment(
   name:, task:, description: nil, evaluators: [], run_evaluators: [],
-  metadata: nil, run_name: nil, experiment_id: nil
+  metadata: nil, run_name: nil, experiment_id: nil, max_concurrency: 1
 )
 
 client.list_experiments(

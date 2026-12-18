@@ -104,6 +104,9 @@ require_relative "langfuse/client"
 
 # rubocop:disable Metrics/ModuleLength
 module Langfuse
+  CLIENT_MUTEX = Mutex.new
+  private_constant :CLIENT_MUTEX
+
   # rubocop:disable Metrics/ClassLength
   class << self
     # Set the global configuration object and start its process-exit lifecycle.
@@ -142,7 +145,8 @@ module Langfuse
     #
     # @return [Client] the global client instance
     def client
-      @client ||= Client.new(configuration)
+      # Concurrent first callers must enqueue scores on the same client.
+      @client || CLIENT_MUTEX.synchronize { @client ||= Client.new(configuration) }
     end
 
     # Discover immediate, non-hidden skill directories containing a regular SKILL.md file.
@@ -544,6 +548,39 @@ module Langfuse
       observation
     end
     # rubocop:enable Metrics/ParameterLists
+
+    # Read the active OpenTelemetry trace ID without starting a trace.
+    #
+    # @return [String, nil] Lowercase hex ID, or nil when inactive or tracing is disabled
+    # @raise [ConfigurationError] if configuration cannot be initialized
+    def current_trace_id
+      TraceId.current_span_context&.hex_trace_id if configuration.trace_export_enabled?
+    end
+
+    # Read the active OpenTelemetry span ID.
+    #
+    # @return [String, nil] Lowercase hex ID, or nil when inactive or tracing is disabled
+    # @raise [ConfigurationError] if configuration cannot be initialized
+    def current_observation_id
+      TraceId.current_span_context&.hex_span_id if configuration.trace_export_enabled?
+    end
+
+    # Update the innermost active Langfuse observation using its normal masking and encoding.
+    #
+    # @param output [Object, nil] Output to record
+    # @param metadata [Hash, nil] Metadata to merge
+    # @return [nil] Updates only observations activated by a Langfuse block
+    # @raise [ConfigurationError] if configuration cannot be initialized
+    def update_current_observation(output: nil, metadata: nil)
+      return unless configuration.trace_export_enabled?
+
+      observation = OpenTelemetry::Context.value(CURRENT_OBSERVATION_KEY)
+      # An unrelated OpenTelemetry child inherits context values from its parent.
+      return unless observation && observation.otel_span.equal?(OpenTelemetry::Trace.current_span)
+
+      observation.update(output: output, metadata: metadata)
+      nil
+    end
 
     # User-facing convenience method for creating root observations
     #

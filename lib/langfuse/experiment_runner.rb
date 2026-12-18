@@ -38,9 +38,23 @@ module Langfuse
     end
     # rubocop:enable Metrics/ParameterLists
 
+    # @param limit [Integer] Maximum number of concurrent items
+    # @return [void]
+    # @raise [ArgumentError] if the limit is not a positive integer
+    def self.validate_concurrency!(limit)
+      return if limit.is_a?(Integer) && limit.positive?
+
+      raise ArgumentError, "max_concurrency must be a positive integer"
+    end
+
+    # @param max_concurrency [Integer] Positive worker limit
     # @return [ExperimentResult]
-    def execute
-      item_results = @items.each_with_index.map { |item, index| process_item(item, index) }
+    # @raise [ArgumentError] for an invalid limit
+    # @raise [Langfuse::Error] if a worker exits without completing its item
+    # @raise [Exception] for non-StandardError callback failures or unexpected processing errors
+    def execute(max_concurrency: 1)
+      self.class.validate_concurrency!(max_concurrency)
+      item_results = process_items(max_concurrency)
 
       flush_all
 
@@ -63,29 +77,80 @@ module Langfuse
 
     private
 
-    def process_item(item, index)
+    def process_items(limit)
+      return @items.each_with_index.map { |item, index| process_item(item, index) } if limit == 1
+
+      results = Array.new(@items.size)
+      indices = Queue.new(@items.each_index.to_a).close
+      run_workers([limit, @items.size].min, indices, results)
+      # Thread.exit and Thread#kill unwind without raising a rescuable exception.
+      raise Error, "Experiment worker exited before completing its item" if results.include?(nil)
+
+      results
+    end
+
+    # Defer caller interrupts only while registering workers and cleaning up.
+    # A cancelled caller must be able to stop even a worker blocked on I/O.
+    # @api private
+    def run_workers(count, indices, results)
+      workers = []
+      Thread.handle_interrupt(Object => :never) do
+        count.times { workers << start_worker(indices, results) }
+      end
+      # Wait under the caller's own interrupt policy.
+      failures = workers.filter_map(&:value)
+      raise failures.first unless failures.empty?
+    ensure
+      Thread.handle_interrupt(Object => :never) do
+        indices.clear
+        workers.each(&:kill)
+        workers.each(&:join)
+      end
+    end
+
+    def start_worker(indices, results)
+      context = OpenTelemetry::Context.current
+      Thread.new do
+        # New threads inherit the registration mask. Tasks need normal timeout delivery.
+        Thread.handle_interrupt(Object => :immediate) do
+          while (index = indices.pop)
+            results[index] = OpenTelemetry::Context.with_current(context) do
+              process_item(@items[index], index, indices)
+            end
+          end
+        end
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        # Return the error for the caller to re-raise after in-flight items finish.
+        e
+      ensure
+        # The queue is already empty on normal exit. Stop dispatch even on Thread.exit.
+        indices.clear
+      end
+    end
+
+    def process_item(item, index, pending = nil)
       experiment_id = @experiment_ids.fetch(item_dataset_id(item))
-      output, trace_id, observation_id, task_error = run_task_in_trace(item, experiment_id)
+      output, trace_id, observation_id, task_error = run_task_in_trace(item, experiment_id, pending)
       log_task_failure(task_error, index) if task_error
-      evaluations = task_error ? [] : execute_evaluators(item, output, trace_id, observation_id)
+      evaluations = task_error ? [] : execute_evaluators(item, output, trace_id, observation_id, pending)
 
       ItemResult.new(item: item, output: output, trace_id: trace_id, experiment_id: experiment_id,
                      observation_id: observation_id, evaluations: evaluations, error: task_error)
     end
 
-    def run_task_in_trace(item, experiment_id)
+    def run_task_in_trace(item, experiment_id, pending)
       TracedExecution.call(
         trace_name: "experiment-#{@name}",
         input: item.input,
         metadata: observation_metadata(item),
-        task: ->(_span) { @task.call(item) },
+        task: ->(_span) { invoke_callback(pending, @task, item) },
         prepare_context: ->(span, _trace_id) { prepare_experiment_context(item, span, experiment_id) }
       )
     end
 
-    def execute_evaluators(item, output, trace_id, observation_id)
+    def execute_evaluators(item, output, trace_id, observation_id, pending)
       evaluations = @evaluators.flat_map do |evaluator|
-        raw_result = call_evaluator(evaluator, item, output)
+        raw_result = call_evaluator(evaluator, item, output, pending)
         normalize_evaluator_result(raw_result, source: "Evaluator")
       end
 
@@ -93,13 +158,27 @@ module Langfuse
       evaluations
     end
 
-    def call_evaluator(evaluator, item, output)
+    def call_evaluator(evaluator, item, output, pending)
       kwargs = { input: item.input, output: output, expected_output: item.expected_output, item: item }
       kwargs[:metadata] = item_metadata(item) if accepts_keyword?(evaluator, :metadata)
-      evaluator.call(**kwargs)
+      invoke_callback(pending, evaluator, **kwargs)
     rescue StandardError => e
       @logger.warn("Evaluator failed: #{e.message}")
       nil
+    end
+
+    # Stop dispatch before a fatal exit unwinds through potentially slow trace cleanup.
+    # StandardError is handled per item. Thread.exit skips rescue but still runs ensure.
+    # @api private
+    def invoke_callback(pending, callback, ...)
+      result = callback.call(...)
+      completed = true
+      result
+    rescue StandardError
+      completed = true
+      raise
+    ensure
+      pending&.clear unless completed
     end
 
     def persist_score(evaluation, trace_id, observation_id)

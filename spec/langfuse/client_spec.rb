@@ -2581,8 +2581,53 @@ RSpec.describe Langfuse::Client do
       allow(Langfuse).to receive(:force_flush)
     end
 
+    it "forwards the exact requested and default worker limits" do
+      experiment = instance_double(Langfuse::ExperimentRunner, execute: nil)
+      allow(Langfuse::ExperimentRunner).to receive(:new).and_return(experiment)
+      options = { name: "bounded", data: [], task: :input.to_proc }
+
+      client.run_experiment(**options, max_concurrency: 3)
+      client.run_experiment(**options)
+
+      expect(experiment).to have_received(:execute).with(max_concurrency: 3).once
+      expect(experiment).to have_received(:execute).with(max_concurrency: 1).once
+    end
+
+    it "honors a limit of three through the public experiment entry point" do
+      valid_config.tracing_enabled = false
+      ready = Queue.new
+      release = Queue.new
+      items = Array.new(6) { |i| { input: i } }
+      task = lambda do |item|
+        ready << Thread.current
+        release.pop
+        item.input
+      end
+
+      experiment_client = client
+      caller = Thread.new do
+        experiment_client.run_experiment(name: "ordered", data: items, task: task, max_concurrency: 3)
+      end
+      workers = Array.new(3) { ready.pop(timeout: 2) }
+      release.close
+      result = caller.value
+      expect(workers.compact.uniq.size).to eq(3)
+      expect(result.item_results.map(&:output)).to eq((0...6).to_a)
+    ensure
+      release&.close
+      caller&.join
+    end
+
     context "with argument validation" do
       let(:task) { ->(_item) { "output" } }
+
+      it "validates worker limits before fetching a dataset" do
+        [0, -1, nil, "2", 1.5, false].each do |limit|
+          expect do
+            client.run_experiment(name: "test", task: task, dataset_name: "ds", max_concurrency: limit)
+          end.to raise_error(ArgumentError, /max_concurrency/)
+        end
+      end
 
       it "rejects a blank experiment ID before requesting dataset items" do
         expect do

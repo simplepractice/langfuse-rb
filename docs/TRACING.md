@@ -22,7 +22,13 @@ end
 
 `Langfuse.observe` and `observation.start_observation` make the observation current
 inside the block, return the block value, and end the span even if the block raises.
-Exceptions are recorded and re-raised. Without a block, end the observation yourself:
+
+If a `StandardError` escapes either block, Langfuse marks the observation
+`ERROR` and re-raises the same exception. It preserves your `status_message`
+or uses the exception class by default. Automatic error reporting omits the
+exception message and backtrace.
+
+Without a block, end the observation yourself:
 
 ```ruby
 span = Langfuse.start_observation("process-document", { input: document_id })
@@ -40,6 +46,23 @@ create its children. Supply attributes as a positional hash to `start_observatio
 Types are `:span`, `:generation`, `:event`, `:embedding`, `:agent`, `:tool`, `:chain`,
 `:retriever`, `:evaluator`, and `:guardrail`. See [API Reference](API_REFERENCE.md#tracing)
 for attributes and setters. Updates after a span ends have no effect.
+
+## Active Observation
+
+Use `Langfuse.current_trace_id` and `Langfuse.current_observation_id` to read
+the active span's IDs. Both return `nil` when tracing is disabled or no valid
+span is active.
+
+A helper can update the current observation without taking a span argument.
+
+```ruby
+def record_cache_hit(answer)
+  Langfuse.update_current_observation(output: answer, metadata: { source: "cache" })
+end
+```
+
+Updates apply only when a Langfuse block's observation is current. Leaving
+a nested block restores the parent. For manual observations, use `span.update`.
 
 ## Events
 

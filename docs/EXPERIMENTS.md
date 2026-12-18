@@ -1,6 +1,6 @@
 # Experiments
 
-`run_experiment` executes a task sequentially over dataset or local items, records
+`run_experiment` executes a task over dataset or local items, records
 traces, runs evaluators, and attempts to deliver their scores.
 
 ## Run an Experiment
@@ -28,6 +28,16 @@ on a loaded dataset. To exclude archived items, pass `data: dataset.items.select
 
 Set `description:` and `metadata:` to describe the run. The default `run_name:`
 combines the experiment name and a timestamp.
+
+## Run Items Concurrently
+
+Both `client.run_experiment` and `dataset.run_experiment` accept a positive
+integer for `max_concurrency:`. The default is `1` (sequential). Set
+`max_concurrency: 4` to process up to four items at once.
+
+For concurrent runs, use thread-safe tasks, item evaluators, and masking
+functions. Results stay in input order. Each run evaluator executes once
+after all items finish.
 
 ## Evaluators
 
@@ -66,9 +76,13 @@ applies only to item scores.
 | `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `experiment_url`, `dataset_run_id`, `dataset_run_url` |
 | `ItemResult` | `item`, `output`, `experiment_id`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
 
-A task exception sets `ItemResult#error` and the next item runs.
+If a task raises `StandardError`, the SDK sets `ItemResult#error` and continues.
+If an evaluator raises `StandardError`, the SDK logs the error and skips that
+evaluation. Other exceptions stop the run and propagate after in-progress
+items finish.
+
 `result.failures` and `result.successes` reflect task errors only. The SDK logs
-evaluator and score delivery failures. Check stored scores to confirm delivery.
+score delivery failures. Check stored scores to confirm delivery.
 
 ## Resume and Read Results
 
