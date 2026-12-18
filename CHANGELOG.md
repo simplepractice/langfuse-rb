@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Use [`each_observation_page`](docs/DATA_ACCESS.md#cursor-pagination) to scan observations and resume with a cursor. Observation reads preserve fractional seconds. Scans default to a 60-second read timeout and require `faraday-retry` 2.2 or later (#134).
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
 - Share an experiment across workers with `experiment_id:`. Open `result.experiment_url` or [read results](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items` (#136).
 - Validate dataset items with `input_schema:` and `expected_output_schema:`. Pin [dataset reads and experiments](docs/DATASETS.md#schemas-and-historical-items) to a timestamp with `version:` and `dataset_version:` (#137).

@@ -33,23 +33,28 @@ have a physical parent when upstream spans were filtered.
 
 ### Cursor Pagination
 
-Keep filters and bounds unchanged between pages:
+`each_observation_page` yields full pages or returns an Enumerator. It accepts
+the same filters as `list_observations` and follows the cursor through short
+or empty pages. Set `limit:` for rows per page (1–1000) and `max_items:` for
+rows per call.
 
 ```ruby
-window_end = Time.now.utc
-window_start = window_end - 3600
+client = Langfuse.client
+options = { trace_id: trace_id, limit: 100, max_items: 250 }
 cursor = nil
 
-loop do
-  page = Langfuse.client.list_observations(
-    from_start_time: window_start, to_start_time: window_end,
-    type: "GENERATION", fields: "core,basic,usage", limit: 1000, cursor: cursor
-  )
+client.each_observation_page(**options) do |page|
   page.fetch("data").each { |row| puts row.fetch("id") }
   cursor = page.dig("meta", "cursor")
-  break unless cursor
 end
 ```
+
+Save the cursor after processing each page. If it is present, resume with
+`client.each_observation_page(**options, cursor: cursor)`. Keep the same filters
+and time bounds. A repeated cursor raises `Langfuse::ApiError`.
+
+Each page has a 60-second read timeout. Set `timeout:` in seconds or pass `nil`
+to use the client timeout. See [retry behavior](ERROR_HANDLING.md#delivery-and-retries).
 
 ## Query Metrics
 

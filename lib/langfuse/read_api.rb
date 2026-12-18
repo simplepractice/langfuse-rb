@@ -4,6 +4,8 @@ require "json"
 require "time"
 require_relative "experiment_reads"
 
+require_relative "observation_pages"
+
 module Langfuse
   # Read endpoints for the current Langfuse query surface.
   #
@@ -19,16 +21,6 @@ module Langfuse
 
     # Ruby keyword argument -> camelCase query parameter mappings. Start-time
     # bounds are handled separately because they need ISO 8601 formatting.
-    OBSERVATION_QUERY_PARAMS = {
-      trace_id: :traceId, fields: :fields, cursor: :cursor, limit: :limit,
-      filter: :filter, name: :name, user_id: :userId, type: :type,
-      level: :level, parent_observation_id: :parentObservationId,
-      is_root_observation: :isRootObservation, environment: :environment,
-      session_id: :sessionId, version: :version,
-      expand_metadata: :expandMetadata
-    }.freeze
-    private_constant :OBSERVATION_QUERY_PARAMS
-
     SCORE_QUERY_PARAMS = {
       limit: :limit, cursor: :cursor, fields: :fields, id: :id, name: :name,
       source: :source, data_type: :dataType, environment: :environment,
@@ -38,6 +30,8 @@ module Langfuse
       observation_id: :observationId, experiment_id: :experimentId
     }.freeze
     private_constant :SCORE_QUERY_PARAMS
+
+    include ObservationPages
 
     # List observations with cursor-based pagination and field selection
     #
@@ -67,9 +61,13 @@ module Langfuse
     # @param environment [Array<String>, nil] Filter by one or more environments
     # @param session_id [String, nil] Filter by session ID
     # @param version [String, nil] Filter by observation version
+    # @param timeout [Numeric, nil] Read timeout in seconds, defaults to the client timeout.
+    #   The connect timeout is always the client timeout. A numeric read timeout selects
+    #   scan retries. The SDK retries 429, 503 and 504 up to twice. It does not retry a
+    #   read timeout. Passing nil keeps the ordinary read retry policy.
     # @param expand_metadata [String, nil] Comma-separated metadata keys to return non-truncated
     # @return [Hash] Full response hash with "data" rows and "meta" cursor info
-    # @raise [ArgumentError] if the read is unbounded (no trace_id and missing start-time bounds)
+    # @raise [ArgumentError] if the read is unbounded or the timeout is invalid
     # @raise [UnauthorizedError] if authentication fails
     # @raise [ApiError] for other API errors (including deployments without Langfuse v4)
     #
@@ -88,21 +86,17 @@ module Langfuse
                           name: nil, user_id: nil, type: nil, level: nil,
                           parent_observation_id: nil, is_root_observation: nil,
                           environment: nil, session_id: nil, version: nil,
-                          expand_metadata: nil)
+                          expand_metadata: nil, timeout: nil)
       validate_bounded_observation_read!(trace_id, from_start_time, to_start_time)
-      params = build_observations_params(
+      validate_observation_timeout!(timeout) unless timeout.nil?
+      fetch_observation_page(
+        timeout: timeout, retry_timeouts: timeout.nil?,
         from_start_time: from_start_time, to_start_time: to_start_time,
         trace_id: trace_id, fields: fields, cursor: cursor, limit: limit,
         filter: filter, name: name, user_id: user_id, type: type, level: level,
         parent_observation_id: parent_observation_id, environment: environment,
         is_root_observation: is_root_observation, session_id: session_id,
         version: version, expand_metadata: expand_metadata
-      )
-      request(
-        :get,
-        "/api/public/v2/observations",
-        params: params,
-        params_encoder: Faraday::FlatParamsEncoder
       )
     end
     # rubocop:enable Metrics/ParameterLists
@@ -211,11 +205,10 @@ module Langfuse
       value.is_a?(String) && !value.strip.empty?
     end
 
-    def build_observations_params(**options)
-      map_query_params(OBSERVATION_QUERY_PARAMS, options).merge(
-        fromStartTime: format_query_time(options[:from_start_time]),
-        toStartTime: format_query_time(options[:to_start_time])
-      ).compact
+    def fetch_observation_page(timeout:, retry_timeouts:, **)
+      request(:get, "/api/public/v2/observations", params: build_observations_params(**),
+                                                   timeout: timeout, retry_timeouts: retry_timeouts,
+                                                   params_encoder: Faraday::FlatParamsEncoder)
     end
 
     def build_scores_params(**options)

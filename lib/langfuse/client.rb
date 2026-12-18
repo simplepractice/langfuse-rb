@@ -58,6 +58,7 @@ module Langfuse
     # @!method list_traces(**options)
     # @!method get_trace(id)
     # @!method list_observations(**options)
+    # @!method each_observation_page(**options)
     # @!method query_metrics(query:)
     # @!method list_scores(**options)
     # @!method list_experiments(**options)
@@ -76,6 +77,7 @@ module Langfuse
                    :list_traces,
                    :get_trace,
                    :list_observations,
+                   :each_observation_page,
                    :query_metrics,
                    :list_scores,
                    :list_experiments,

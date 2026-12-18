@@ -204,9 +204,8 @@ and batch delivery limits.
 
 ## Data Access
 
-These calls return parsed response hashes, including `data` and any pagination
-`meta`. List calls return one page; callers advance the cursor themselves.
-Observation `input` and `output` remain JSON-encoded strings inside that response.
+List methods return one page with `data` and `meta`. Observation `input` and
+`output` are JSON strings.
 
 ```ruby
 client.list_observations(
@@ -214,8 +213,10 @@ client.list_observations(
   fields: nil, cursor: nil, limit: nil, filter: nil,
   name: nil, user_id: nil, type: nil, level: nil,
   parent_observation_id: nil, is_root_observation: nil,
-  environment: nil, session_id: nil, version: nil, expand_metadata: nil
+  environment: nil, session_id: nil, version: nil, expand_metadata: nil, timeout: nil
 )
+
+client.each_observation_page(limit: 50, cursor: nil, max_items: nil, timeout: 60, **filters)
 
 client.query_metrics(query:)
 
@@ -235,6 +236,9 @@ strings. `environment` is an array of strings. `type` uses uppercase names such 
 `io`, `metadata`, `model`, `usage`, `prompt`, `metrics`, and `trace_context`.
 `filter` is a JSON string of structured filters and takes precedence over individual
 filters at the backend. `expand_metadata` is a comma-separated list of metadata keys.
+
+[`each_observation_page`](DATA_ACCESS.md#cursor-pagination) yields pages or
+returns an Enumerator. `max_items:` limits the total rows per call.
 
 Metrics `query` accepts a Hash (JSON-encoded by the SDK) or a pre-encoded JSON String.
 Other types raise `ArgumentError`. The server validates the query schema.
