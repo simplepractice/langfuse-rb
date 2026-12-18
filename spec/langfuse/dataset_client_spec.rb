@@ -245,6 +245,13 @@ RSpec.describe Langfuse::DatasetClient do
         end.to raise_error(ArgumentError, /experiment_id/)
       end
 
+      it "rejects invalid concurrency before fetching items" do
+        dataset = described_class.new(dataset_data, client: mock_client)
+        expect do
+          dataset.run_experiment(name: "test", task: :input.to_proc, max_concurrency: 0)
+        end.to raise_error(ArgumentError, /max_concurrency/)
+      end
+
       it "fetches items via client before delegating to client.run_experiment" do
         fetched_items = [
           instance_double(Langfuse::DatasetItemClient, id: "item-1")
@@ -273,11 +280,11 @@ RSpec.describe Langfuse::DatasetClient do
       client = described_class.new(dataset_with_items, client: mock_client)
       task = ->(_item) { "output" }
 
-      result = client.run_experiment(name: "test-exp", task: task, experiment_id: "shared")
+      result = client.run_experiment(name: "test-exp", task: task, experiment_id: "shared", max_concurrency: 3)
       expect(result).to eq(mock_result)
       expect(mock_client).to have_received(:run_experiment).with(
         hash_including(
-          name: "test-exp", experiment_id: "shared",
+          name: "test-exp", experiment_id: "shared", max_concurrency: 3,
           task: task
         )
       )

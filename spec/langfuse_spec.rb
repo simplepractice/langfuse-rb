@@ -111,6 +111,28 @@ RSpec.describe Langfuse do
       expect(client1).to eq(client2)
     end
 
+    it "shares one client when two threads first request it together" do
+      started = Queue.new
+      release = Queue.new
+      allow(Langfuse::Client).to receive(:new).and_wrap_original do |build, config|
+        started << true
+        release.pop
+        build.call(config)
+      end
+
+      first = Thread.new { described_class.client }
+      expect(started.pop(timeout: 5)).to be(true)
+      second = Thread.new { described_class.client }
+      Timeout.timeout(5) { Thread.pass until second.status == "sleep" }
+      release.close
+
+      expect(first.value).to equal(second.value)
+      expect(Langfuse::Client).to have_received(:new).once
+    ensure
+      release&.close
+      [first, second].compact.each(&:join)
+    end
+
     it "uses the global configuration" do
       client = described_class.client
       expect(client.config).to eq(described_class.configuration)

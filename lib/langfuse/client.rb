@@ -696,18 +696,21 @@ module Langfuse
     # @param evaluators [Array<Proc>] Item-level evaluators
     # @param run_evaluators [Array<Proc>] Evaluators for this call's primary experiment results
     # @param metadata [Hash, nil] Optional metadata
+    # @param max_concurrency [Integer] Positive worker limit. Above one, tasks and item evaluators must be thread-safe.
     # @param experiment_id [String, nil] Nonblank ID to share across workers or resumed runs
     # @param run_name [String, nil] Explicit run name (nil or "" defaults to "name - timestamp")
     # @return [ExperimentResult]
-    # @raise [ArgumentError] for invalid experiment IDs or data arguments
+    # @raise [ArgumentError] for invalid concurrency, experiment IDs or data arguments
     # @raise [ArgumentError] for an invalid or future dataset_version, or when a dataset item in data:
     #   was read without a snapshot or at a different snapshot
     # rubocop:disable Metrics/ParameterLists
     def run_experiment(name:, task:, data: nil, dataset_name: nil, dataset_version: nil, description: nil,
-                       evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil)
+                       evaluators: [], run_evaluators: [], metadata: nil, run_name: nil, experiment_id: nil,
+                       max_concurrency: 1)
       raise ArgumentError, "Provide either data: or dataset_name:, not both" if data && dataset_name
       raise ArgumentError, "Provide data: or dataset_name:" unless data || dataset_name
 
+      ExperimentRunner.validate_concurrency!(max_concurrency)
       ExperimentAttributes.validate_experiment_id!(experiment_id)
       snapshot = DatasetVersion.select(dataset_version)
       items = resolve_experiment_items(data, dataset_name, snapshot)
@@ -723,7 +726,7 @@ module Langfuse
         description: description,
         run_name: run_name,
         experiment_id: experiment_id
-      ).execute
+      ).execute(max_concurrency: max_concurrency)
     end
     # rubocop:enable Metrics/ParameterLists
 
