@@ -36,17 +36,13 @@ API-returned nested input, expected-output, and metadata hashes have string keys
 | `DatasetItemClient` | `id`, `dataset_id`, `version`, `dataset_version`, `input`, `expected_output`, `metadata`, `source_trace_id`, `source_observation_id`, `status`, `created_at`, `updated_at` |
 
 Timestamps are `Time` or `nil`. Items expose `active?` and `archived?`; `status`
-is `"ACTIVE"` or `"ARCHIVED"`. A fetched dataset caches `items`. Concurrent
-callers share one load across all pages. After a failure the next call retries.
-Fetch a new dataset to refresh its items.
-
-`Marshal` can store dataset and item objects built without a client, including
-objects from 0.12.4. Objects with an attached client cannot be marshalled.
+is `"ACTIVE"` or `"ARCHIVED"`. The dataset caches `items`. Fetch it again to
+load changes.
 
 ## Schemas and Historical Items
 
-Pass JSON Schema objects at creation. Langfuse validates item writes against them.
-The SDK raises `Langfuse::ApiError` when the server rejects a schema or item.
+Pass JSON Schemas to `create_dataset` to validate item writes. Langfuse
+rejects invalid schemas and items with `Langfuse::ApiError`.
 
 ```ruby
 dataset = client.create_dataset(
@@ -57,40 +53,19 @@ dataset = client.create_dataset(
 item = client.create_dataset_item(dataset_name: dataset.name, input: "ruby", expected_output: "RUBY")
 snapshot = item.version || raise("The server did not return an item version")
 pinned = client.get_dataset(dataset.name, version: snapshot)
-items = client.list_dataset_items(dataset_name: dataset.name, version: snapshot, limit: 25)
 result = pinned.run_experiment(name: "check", task: ->(row) { row.input.upcase })
 ```
 
-Use `version:` to pin every item page to one UTC timestamp. Omit it for the
-latest items. Schemas, descriptions and `get_dataset_item` always reflect
-current data. Pinned datasets ignore embedded items and fetch the snapshot.
+Use `item.version` for one item's revision and `pinned.version` to repeat the
+whole snapshot. Both `get_dataset` and `list_dataset_items` accept `version:`
+as a `Time` or an RFC 3339 timestamp with a time zone. Future dates raise
+`ArgumentError`. Only item lists are historical. Schemas and `get_dataset_item`
+always reflect current data.
 
-| Value | Meaning |
-| --- | --- |
-| `item.version` | Revision time of one item. Use it to select the dataset at that revision. A later edit can change `updated_at`. |
-| `pinned.version` | Selected snapshot, at the precision you supplied. Reuse it to repeat the read. |
-| `row.dataset_version` | Snapshot used to fetch this row, or `nil` for an unpinned read. |
-
-Use a `Time` or an RFC 3339 string with a time zone. Leap seconds and timestamps
-ahead of the client clock raise `ArgumentError`. If a server revision is ahead,
-wait until the local clock catches up. A clock change after selection does not
-affect item loads, experiments or links for that snapshot. Passing the timestamp
-to a new request checks the clock again. The SDK sends microseconds and the
-server truncates to milliseconds.
-
-Selecting an item revision requires versioned writes. Self-hosted servers that
-update items in place retain the first write's `item.version`.
-
-### Run an Experiment on a Snapshot
-
-- With `dataset_name:`, pass `dataset_version:` to select the snapshot.
-- With `data:`, pass the pinned items directly. An optional `dataset_version:`
-  checks every dataset item before the first task. An unpinned item or a snapshot
-  in another millisecond raises `ArgumentError`. Fetch those items again with
-  `list_dataset_items(version:)`. Local rows stay unversioned.
-
-Each pinned item's root observation records `langfuse.experiment.item.version`.
-See [Architecture](ARCHITECTURE.md#invariants) for the validation rule.
+With `dataset_name:`, pass `dataset_version:` to select an experiment snapshot.
+With `data:`, pinned items carry their own `dataset_version`. If you also pass
+`dataset_version:`, every dataset item must come from that same millisecond or
+the SDK raises `ArgumentError` before running the task. Local rows stay unversioned.
 
 ## List and Delete
 
@@ -133,9 +108,8 @@ end
 `item.run` returns the block value. It flushes and attempts the link before
 re-raising a task exception. Link failures can also raise.
 
-Both helpers send `datasetVersion` only for pinned items. For manual links,
-pass `dataset_version:` to `create_dataset_run_item`. Cloud accepts the field
-but does not expose the stored version for legacy links.
+Both helpers include the snapshot for pinned items. For manual links, pass
+`dataset_version:` to `create_dataset_run_item`.
 
 ## Manage Runs
 

@@ -10,9 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Add opt-in `config.metadata_encoding = :json` to send observation, trace, experiment, and experiment-item metadata as whole JSON objects. See `docs/METADATA.md` before changing filters or export hooks (#133).
 - Share an experiment across workers with `experiment_id:`. Open `result.experiment_url` or [read results](docs/EXPERIMENTS.md#resume-and-read-results) with `list_experiments` and `list_experiment_items` (#136).
-- Pass `input_schema:` and `expected_output_schema:` to `create_dataset` to validate item writes on the server (#137).
-- Pin [dataset items](docs/DATASETS.md#schemas-and-historical-items) with `version:` on `get_dataset` or `list_dataset_items`. Each page uses the same timestamp. Future timestamps raise `ArgumentError` (#137).
-- Use `dataset_version:` to select a snapshot by dataset name or verify items passed as `data:`. The SDK sends the snapshot with experiment item roots and legacy run links (#137).
+- Validate dataset items with `input_schema:` and `expected_output_schema:`. Pin [dataset reads and experiments](docs/DATASETS.md#schemas-and-historical-items) to a timestamp with `version:` and `dataset_version:` (#137).
 
 ### Changed
 - `propagate_attributes` now accepts JSON-serializable metadata values in the default `:legacy` encoding. Numbers, booleans, arrays, and nested hashes were dropped with a warning before; they now propagate as flattened string attributes and baggage entries. A value that cannot be JSON-encoded propagates as `<failed to serialize>` with a warning (#133).

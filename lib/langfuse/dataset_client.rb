@@ -9,12 +9,7 @@ module Langfuse
   # against the dataset's items. Returned by {Client#get_dataset} and
   # {Client#create_dataset}.
   #
-  # Marshal: a dataset built without a client is plain data and can be marshalled.
-  # The layout is the plain object layout of 0.12.4, so dumps are readable in both
-  # directions; 0.12.4 ignores the version of a pinned dataset. A dataset that holds
-  # a client, such as one returned by {Client#get_dataset}, cannot be marshalled
-  # (TypeError, as in 0.12.4): the client holds the logger, locks and connections.
-  # The same applies to {DatasetItemClient}.
+  # Only datasets and items built without a client can be saved with Marshal.
   #
   # @example Fetching and iterating items
   #   dataset = client.get_dataset("qa-pairs")

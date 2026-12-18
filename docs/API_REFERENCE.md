@@ -287,9 +287,7 @@ client.list_dataset_runs(dataset_name:, page: nil, limit: nil)
 client.delete_dataset_run(dataset_name:, run_name:)
 ```
 
-`version:` pins item reads to a `Time` or RFC 3339 timestamp with a time zone.
-`dataset_version:` selects a snapshot for `dataset_name:` or validates items
-supplied as `data:`. See [snapshot rules](DATASETS.md#schemas-and-historical-items).
+See [Datasets](DATASETS.md#schemas-and-historical-items) for schemas and snapshot selection.
 
 Create/get dataset methods return `DatasetClient`; create/get item methods return
 `DatasetItemClient`. Dataset lists return one page of metadata hashes. Item and run

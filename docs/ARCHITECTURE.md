@@ -40,11 +40,6 @@ resources initialize lazily. The SDK requires Ruby 3.2+ and has no Rails depende
 Keep public client operations flat. Internal components may own separate concerns,
 but callers should not need manager objects to fetch prompts or create scores.
 
-Ruby checks each dataset item's snapshot at server precision before recording
-a version. The JavaScript SDK permits a version label alone. Ruby rejects future
-timestamps because later edits could change the items a repeated read returns.
-See [snapshot rules](DATASETS.md#schemas-and-historical-items).
-
 Prompt cache synchronization must not imply stronger consistency than the backend
 provides. Memory caches are process-local; Rails sharing and atomic locks depend on
 its cache store. See [Caching](CACHING.md) for cold-miss and invalidation limits.

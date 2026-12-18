@@ -209,6 +209,7 @@ RSpec.describe "Dataset versions and schemas" do
   end
 
   describe "Marshal compatibility" do
+    # Keep the original clientless Marshal dumps from langfuse-rb 0.12.4.
     def released_dump(name)
       path = File.expand_path("../fixtures/marshal/#{name}_0_12_4.marshal", __dir__)
       Marshal.load(File.binread(path)) # rubocop:disable Security/MarshalLoad
