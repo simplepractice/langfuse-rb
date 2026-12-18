@@ -216,6 +216,35 @@ RSpec.describe Langfuse::ExperimentRunner do
     caller&.join
   end
 
+  it "stops dispatch before a failed task finishes trace cleanup" do
+    started = Queue.new
+    cleanup = Queue.new
+    sibling = nil
+    failure = LoadError.new("missing dependency")
+    allow(Langfuse::TracedExecution).to receive(:call).and_wrap_original do |trace, **args|
+      trace.call(**args)
+    rescue LoadError
+      # Hold the failing worker in trace cleanup until its sibling runs out of work.
+      cleanup << true
+      sibling.join(5)
+      raise
+    end
+    task = lambda do |item|
+      if item.input.zero?
+        sibling = started.pop(timeout: 5)
+        raise failure
+      end
+
+      started << Thread.current
+      cleanup.pop(timeout: 5) if item.input == 1
+      item.input
+    end
+
+    expect { runner(task: task).execute(max_concurrency: 2) }.to raise_error(failure)
+    expect(started).to be_empty
+    expect(sibling).not_to be_alive
+  end
+
   it "joins in-flight workers and abandons queued items on an unexpected failure" do
     started = Queue.new
     sibling = nil

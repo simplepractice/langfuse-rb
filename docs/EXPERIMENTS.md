@@ -47,8 +47,9 @@ input order. Run evaluators execute on the calling thread after all workers
 finish.
 
 A task's `StandardError` is recorded on its item. An evaluator's `StandardError`
-is logged and that evaluation is skipped. Other exceptions from callbacks and
-unexpected worker failures stop new work. The caller waits for in-flight items
+is logged and that evaluation is skipped. When another exception escapes a
+callback, the SDK discards queued items before closing the failing trace.
+Workers finish items they have already claimed. The caller waits for them
 and re-raises the failure. A worker that exits without finishing its item
 causes a `Langfuse::Error`. Interrupting the caller cancels the workers, subject
 to the caller's own interrupt policy.

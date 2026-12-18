@@ -114,7 +114,9 @@ module Langfuse
         # New threads inherit the registration mask. Tasks need normal timeout delivery.
         Thread.handle_interrupt(Object => :immediate) do
           while (index = indices.pop)
-            results[index] = OpenTelemetry::Context.with_current(context) { process_item(@items[index], index) }
+            results[index] = OpenTelemetry::Context.with_current(context) do
+              process_item(@items[index], index, indices)
+            end
           end
         end
       rescue Exception => e # rubocop:disable Lint/RescueException
@@ -126,29 +128,29 @@ module Langfuse
       end
     end
 
-    def process_item(item, index)
+    def process_item(item, index, pending = nil)
       experiment_id = @experiment_ids.fetch(item_dataset_id(item))
-      output, trace_id, observation_id, task_error = run_task_in_trace(item, experiment_id)
+      output, trace_id, observation_id, task_error = run_task_in_trace(item, experiment_id, pending)
       log_task_failure(task_error, index) if task_error
-      evaluations = task_error ? [] : execute_evaluators(item, output, trace_id, observation_id)
+      evaluations = task_error ? [] : execute_evaluators(item, output, trace_id, observation_id, pending)
 
       ItemResult.new(item: item, output: output, trace_id: trace_id, experiment_id: experiment_id,
                      observation_id: observation_id, evaluations: evaluations, error: task_error)
     end
 
-    def run_task_in_trace(item, experiment_id)
+    def run_task_in_trace(item, experiment_id, pending)
       TracedExecution.call(
         trace_name: "experiment-#{@name}",
         input: item.input,
         metadata: observation_metadata(item),
-        task: ->(_span) { @task.call(item) },
+        task: ->(_span) { invoke_callback(pending, @task, item) },
         prepare_context: ->(span, _trace_id) { prepare_experiment_context(item, span, experiment_id) }
       )
     end
 
-    def execute_evaluators(item, output, trace_id, observation_id)
+    def execute_evaluators(item, output, trace_id, observation_id, pending)
       evaluations = @evaluators.flat_map do |evaluator|
-        raw_result = call_evaluator(evaluator, item, output)
+        raw_result = call_evaluator(evaluator, item, output, pending)
         normalize_evaluator_result(raw_result, source: "Evaluator")
       end
 
@@ -156,13 +158,27 @@ module Langfuse
       evaluations
     end
 
-    def call_evaluator(evaluator, item, output)
+    def call_evaluator(evaluator, item, output, pending)
       kwargs = { input: item.input, output: output, expected_output: item.expected_output, item: item }
       kwargs[:metadata] = item_metadata(item) if accepts_keyword?(evaluator, :metadata)
-      evaluator.call(**kwargs)
+      invoke_callback(pending, evaluator, **kwargs)
     rescue StandardError => e
       @logger.warn("Evaluator failed: #{e.message}")
       nil
+    end
+
+    # Stop dispatch before a fatal exit unwinds through potentially slow trace cleanup.
+    # StandardError is handled per item. Thread.exit skips rescue but still runs ensure.
+    # @api private
+    def invoke_callback(pending, callback, ...)
+      result = callback.call(...)
+      completed = true
+      result
+    rescue StandardError
+      completed = true
+      raise
+    ensure
+      pending&.clear unless completed
     end
 
     def persist_score(evaluation, trace_id, observation_id)
