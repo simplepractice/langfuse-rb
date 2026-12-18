@@ -270,8 +270,16 @@ module Langfuse
       return unless @otel_span.recording?
 
       description = error.class.name || "StandardError"
-      @otel_span.status = OpenTelemetry::Trace::Status.error(description)
-      update_observation_attributes(level: "ERROR", status_message: description)
+      if @otel_span.status.code == OpenTelemetry::Trace::Status::UNSET
+        @otel_span.status = OpenTelemetry::Trace::Status.error(description)
+      end
+
+      # Failure determines the level, but the caller may already have supplied a safe explanation.
+      attrs = { level: "ERROR" }
+      unless @otel_span.attributes&.key?(OtelAttributes::OBSERVATION_STATUS_MESSAGE)
+        attrs[:status_message] = description
+      end
+      update_observation_attributes(attrs)
     rescue StandardError
       nil
     end

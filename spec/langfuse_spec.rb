@@ -888,6 +888,88 @@ RSpec.describe Langfuse do
         expect(data.attributes.to_s).not_to include("private input")
       end
 
+      it "keeps the message private when an anonymous exception escapes a block" do
+        exception = Class.new(StandardError).new("synthetic-private")
+        span = nil
+
+        expect do
+          described_class.observe("lookup") do |obs|
+            span = obs.otel_span
+            raise exception
+          end
+        end.to raise_error(exception.class) { |raised| expect(raised).to equal(exception) }
+
+        data = span.to_span_data
+        expect(data.status.description).to eq("StandardError")
+        expect(data.attributes.fetch("langfuse.observation.status_message")).to eq("StandardError")
+        expect([data.attributes, data.events].inspect).not_to include("synthetic-private")
+      end
+
+      it "marks an escaping error while keeping explicit failure descriptions" do
+        span = nil
+        expect do
+          described_class.observe("lookup", as_type: :generation) do |obs|
+            span = obs.otel_span
+            obs.update(level: "WARNING", status_message: "retry budget exhausted")
+            span.status = OpenTelemetry::Trace::Status.error("upstream unavailable")
+            raise IOError, "private input"
+          end
+        end.to raise_error(IOError)
+
+        data = span.to_span_data
+        expect(data.attributes).to include("langfuse.observation.level" => "ERROR",
+                                           "langfuse.observation.status_message" => "retry budget exhausted")
+        expect(data.status.description).to eq("upstream unavailable")
+      end
+
+      it "keeps an explicit OpenTelemetry OK status while marking the failed observation" do
+        span = nil
+        expect do
+          described_class.observe("lookup") do |obs|
+            span = obs.otel_span
+            span.status = OpenTelemetry::Trace::Status.ok
+            raise IOError
+          end
+        end.to raise_error(IOError)
+        expect(span.to_span_data.status.code).to eq(OpenTelemetry::Trace::Status::OK)
+        expect(span.to_span_data.attributes["langfuse.observation.level"]).to eq("ERROR")
+      end
+
+      it "preserves the exception chain when writing failure attributes raises" do
+        cause = IOError.new("private")
+        error = RuntimeError.new("wrapped")
+        expect do
+          described_class.observe("lookup") do |obs|
+            allow(obs.otel_span).to receive(:set_attribute).and_raise("telemetry failure")
+            raise error, cause: cause
+          end
+        end.to raise_error(RuntimeError) { |raised|
+          expect(raised).to equal(error)
+          expect(raised.cause).to equal(cause)
+        }
+      end
+
+      it "leaves interrupts and nonlocal exits unmarked" do
+        spans = []
+        expect do
+          described_class.observe("interrupted") do |obs|
+            spans << obs.otel_span
+            raise Interrupt
+          end
+        end.to raise_error(Interrupt)
+
+        catch(:done) do
+          described_class.observe("done") do |obs|
+            spans << obs.otel_span
+            throw :done
+          end
+        end
+        spans.each do |span|
+          expect(span).not_to be_recording
+          expect(span.to_span_data.attributes).not_to have_key("langfuse.observation.level")
+        end
+      end
+
       it "leaves a recovering parent successful and returns its block value" do
         parent = child = nil
         result = described_class.observe("parent") do |root|
