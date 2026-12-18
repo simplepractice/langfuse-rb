@@ -256,8 +256,24 @@ module Langfuse
       span_ctx = OpenTelemetry::Trace.context_with_span(@otel_span, parent_context: parent_ctx)
       span_ctx = Propagation._set_langfuse_trace_id_in_baggage(trace_id, context: span_ctx)
       OpenTelemetry::Context.with_current(span_ctx) { yield self }
+    rescue StandardError => e
+      mark_failed(e)
+      raise
     ensure
       safe_end
+    end
+
+    # Avoid record_exception: messages and backtraces may contain sensitive data.
+    # Reporting a failure must never replace the exception seen by the caller.
+    # @api private
+    def mark_failed(error)
+      return unless @otel_span.recording?
+
+      description = error.class.name || "StandardError"
+      @otel_span.status = OpenTelemetry::Trace::Status.error(description)
+      update_observation_attributes(level: "ERROR", status_message: description)
+    rescue StandardError
+      nil
     end
 
     # Ends the span, swallowing errors so ensure never masks a block exception.

@@ -869,6 +869,59 @@ RSpec.describe Langfuse do
         expect(observation_ref.otel_span.recording?).to be(false)
       end
 
+      it "marks a failed span with only the error class before ending it once" do
+        span = nil
+        expect do
+          described_class.observe("lookup") do |obs|
+            span = obs.otel_span
+            expect(span).to receive(:finish).once.and_call_original
+            raise ArgumentError, "private input"
+          end
+        end.to raise_error(ArgumentError, "private input")
+
+        data = span.to_span_data
+        expect(data.attributes).to include("langfuse.observation.level" => "ERROR",
+                                           "langfuse.observation.status_message" => "ArgumentError")
+        expect(data.status.code).to eq(OpenTelemetry::Trace::Status::ERROR)
+        expect(data.status.description).to eq("ArgumentError")
+        expect(Array(data.events)).to be_empty
+        expect(data.attributes.to_s).not_to include("private input")
+      end
+
+      it "leaves a recovering parent successful and returns its block value" do
+        parent = child = nil
+        result = described_class.observe("parent") do |root|
+          parent = root.otel_span
+          root.start_observation("lookup", as_type: :generation) do |generation|
+            child = generation.otel_span
+            raise IOError
+          end
+        rescue IOError
+          :fallback
+        end
+
+        expect(result).to eq(:fallback)
+        expect(child.to_span_data.status.code).to eq(OpenTelemetry::Trace::Status::ERROR)
+        expect(child.to_span_data.attributes["langfuse.observation.level"]).to eq("ERROR")
+        expect(parent.to_span_data.status).to be_ok
+        expect(parent.to_span_data.attributes).not_to have_key("langfuse.observation.level")
+      end
+
+      it "preserves the original exception and backtrace if reporting fails" do
+        error = ArgumentError.new("original")
+        error.set_backtrace(["application.rb:42"])
+        expect do
+          described_class.observe("lookup") do |obs|
+            expect(obs.otel_span).to receive(:status=).and_raise("telemetry failure")
+            expect(obs.otel_span).to receive(:finish).once.and_call_original
+            raise error
+          end
+        end.to raise_error(ArgumentError) { |raised|
+          expect(raised).to equal(error)
+          expect(raised.backtrace).to eq(["application.rb:42"])
+        }
+      end
+
       it "ends the observation even with a custom trace_id" do
         trace_id = described_class.create_trace_id(seed: "ensure-test")
         observation_ref = nil

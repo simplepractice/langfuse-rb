@@ -22,7 +22,12 @@ end
 
 `Langfuse.observe` and `observation.start_observation` make the observation current
 inside the block, return the block value, and end the span even if the block raises.
-Exceptions are recorded and re-raised. Without a block, end the observation yourself:
+If a `StandardError` escapes the block, the SDK marks the recording span as
+`ERROR` in Langfuse and OpenTelemetry, then re-raises the original exception.
+Only the exception class is recorded automatically. The message and backtrace
+stay private. A parent that rescues a child’s error can still finish successfully.
+
+Without a block, end the observation yourself:
 
 ```ruby
 span = Langfuse.start_observation("process-document", { input: document_id })
