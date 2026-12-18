@@ -10,9 +10,9 @@ RSpec.describe Langfuse::BatchedEvaluation do
   let(:writes) { [] }
   let(:headers) { { "Content-Type" => "application/json" } }
 
-  def page(ids, cursor: nil, after: nil, status: 200)
+  def page(ids, cursor: nil, after: nil, status: 200, limit: 3)
     rows = ids.map { |id| { traceId: "trace", id: id, output: "stored-#{id}" } }
-    query = { traceId: "trace", fields: "core,basic,io,metadata", limit: "3", cursor: cursor }.compact
+    query = { traceId: "trace", fields: "core,basic,io,metadata", limit: limit.to_s, cursor: cursor }.compact
     stub_request(:get, "https://cloud.langfuse.com/api/public/v2/observations")
       .with(query: query)
       .to_return(status: status, body: { data: rows, meta: { cursor: after } }.to_json, headers: headers)
@@ -111,10 +111,134 @@ RSpec.describe Langfuse::BatchedEvaluation do
     expect(writes.map { |s| s["observationId"] }).to eq(%w[a b])
   end
 
-  it "keeps an unconfirmed write retryable when telemetry is disabled" do
+  it "carries confirmations across short pages and a failed restart without running them again" do
+    page(%w[a b c])
+    accept_scores
+    first = client.run_batched_evaluation(**options, max_items: 2)
+    page(["a"], after: "short")
+    page([], cursor: "short", after: "empty")
+    page([], cursor: "empty", status: 400)
+    second = client.run_batched_evaluation(**options, resume_from: first.resume_token)
+    expect(second.items_processed).to eq(0)
+    expect(second.failures.first.error).to be_a(Langfuse::ApiError)
+
+    page(%w[b c], cursor: "empty")
+    mapped = []
+    last = client.run_batched_evaluation(**options, resume_from: second.resume_token, max_items: 1) do |row|
+      mapped << row.fetch("id")
+      { output: row.fetch("output") }
+    end
+    expect(mapped).to eq(["c"])
+    expect(last.resume_token).to be_nil
+    expect(writes.map { |s| s["observationId"] }).to eq(%w[a b c])
+  end
+
+  it "retries only the unacknowledged row after reducing the page size" do
+    page(%w[a b c])
+    accept_scores(fail_at: 3)
+    first = client.run_batched_evaluation(**options)
+    expect(first.items_processed).to eq(2)
+    page(["a"], limit: 1, after: "a")
+    page(["b"], limit: 1, cursor: "a", after: "b")
+    page(["c"], limit: 1, cursor: "b")
+    resumed = client.run_batched_evaluation(**options, limit: 1, resume_from: first.resume_token)
+    expect(resumed.items_processed).to eq(1)
+    expect(resumed.scores_created).to eq(1)
+    expect(writes.map { |s| s["observationId"] }).to eq(%w[a b c c])
+    expect(writes.last).to eq(writes[2])
+  end
+
+  it "stops exactly on a page boundary without prefetching" do
+    page(%w[a b c], after: "next")
+    last = page(%w[d e f], cursor: "next")
+    accept_scores
+    first = client.run_batched_evaluation(**options, max_items: 3)
+    expect(first.resume_token).not_to be_nil
+    expect(last).not_to have_been_requested
+    result = client.run_batched_evaluation(**options, max_items: 3, resume_from: first.resume_token)
+    expect(result.resume_token).to be_nil
+    expect(writes.map { |s| s["observationId"] }).to eq(%w[a b c d e f])
+  end
+
+  it "distinguishes same-name scores across positions, evaluators and runs while replaying stable writes" do
     page(["a"])
+    accept_scores
+    score = ->(**) { [{ name: "quality", value: 1 }, { name: "quality", value: 0 }] }
+    args = options.merge(evaluators: [score, score])
+    start = client.run_batched_evaluation(**args, max_items: 0).resume_token
+    allow(Time).to receive(:now).and_return(Time.now + 60)
+    [start, start, nil].each do |token|
+      result = client.run_batched_evaluation(**args, resume_from: token)
+      expect(result.scores_created).to eq(4)
+    end
+    expect(writes.first(4)).to eq(writes[4, 4])
+    expect(writes.map { |s| s.fetch("id") }.uniq.size).to eq(8)
+    expect(writes.first.fetch("timestamp")).not_to eq(writes.last.fetch("timestamp"))
+  end
+
+  it "rejects a checkpoint when fields, evaluator count or project change" do
+    token = client.run_batched_evaluation(**options, max_items: 0).resume_token
+    [{ fields: "core" }, { evaluators: [evaluator, evaluator] }].each do |change|
+      expect do
+        client.run_batched_evaluation(**options, **change, resume_from: token)
+      end.to raise_error(ArgumentError, /resume_from/)
+    end
+    client.config.public_key = "other"
+    expect do
+      client.run_batched_evaluation(**options, resume_from: token)
+    end.to raise_error(ArgumentError, /resume_from/)
+  end
+
+  it "accepts omitted optional filters forwarded as nil" do
+    token = client.run_batched_evaluation(**options, max_items: 0).resume_token
+    page([])
+    result = client.run_batched_evaluation(**options, filter: nil, cursor: nil, resume_from: token)
+    expect(result.failures).to be_empty
+  end
+
+  it "returns a checkpoint on a first-page failure and rejects non-hash mappings" do
+    page([], status: 400)
+    first = client.run_batched_evaluation(**options)
+    expect(first.failures.first.trace_id).to be_nil
+    expect(first.failures.first.error).to be_a(Langfuse::ApiError)
+    expect(first.resume_token).not_to be_nil
+    page(["x"])
+    resumed = client.run_batched_evaluation(**options, resume_from: first.resume_token) { :invalid }
+    expect(resumed.failures.first.error).to be_an(ArgumentError)
+    expect(resumed.failures.first.observation_id).to eq("x")
+    expect(resumed.resume_token).not_to be_nil
+  end
+
+  it "fails before reading or invoking callbacks when scoring is disabled and resumes when enabled" do
+    request = page(["a"])
+    accept_scores
     Langfuse.configuration.tracing_enabled = false
-    result = client.run_batched_evaluation(**options)
+    start = client.run_batched_evaluation(**options, max_items: 0)
+    expect(start.failures).to be_empty
+    expect(start.resume_token).not_to be_nil
+    allow(evaluator).to receive(:call).and_call_original
+    result = client.run_batched_evaluation(**options, resume_from: start.resume_token) { raise "unexpected mapping" }
+    expect(evaluator).not_to have_received(:call)
+    expect(result.items_processed).to eq(0)
+    expect(result.scores_created).to eq(0)
+    expect(result.resume_token).not_to be_nil
+    expect(result.failures.first.error).to be_a(Langfuse::ConfigurationError)
+    expect(request).not_to have_been_requested
+
+    Langfuse.configuration.tracing_enabled = true
+    resumed = client.run_batched_evaluation(**options, resume_from: result.resume_token)
+    expect(evaluator).to have_received(:call).once
+    expect(resumed.scores_created).to eq(1)
+    expect(request).to have_been_requested.once
+  end
+
+  it "keeps the row retryable if the evaluator disables telemetry" do
+    page(["a"])
+    disable = lambda do |**|
+      Langfuse.configuration.tracing_enabled = false
+      { name: "length", value: 8 }
+    end
+    result = client.run_batched_evaluation(**options, evaluators: [disable])
     expect(result.items_processed).to eq(0)
     expect(result.scores_created).to eq(0)
     expect(result.resume_token).not_to be_nil

@@ -28,6 +28,7 @@ module Langfuse
       @checkpoint = EvaluationCheckpoint.new(@client.config, filters, @evaluators.size, resume_from)
       pages = @client.each_observation_page(**filters, limit: limit, cursor: @checkpoint.cursor)
       return result(@checkpoint.token) if max_items&.zero?
+      raise ConfigurationError, "Scoring requires tracing_enabled" unless @client.config.telemetry_enabled?
 
       scan(pages, max_items)
     rescue Langfuse::Error => e
@@ -53,7 +54,7 @@ module Langfuse
     # Bind the checkpoint to the same wire timestamps as the page requests.
     # @api private
     def observation_query(filters)
-      filters.merge(
+      filters.except(:cursor, :filter).merge(
         fields: filters[:fields] || "core,basic,io,metadata",
         from_start_time: ObservationPages.time_bound(filters[:from_start_time]),
         to_start_time: ObservationPages.time_bound(filters[:to_start_time])
@@ -64,9 +65,9 @@ module Langfuse
       unless max_items.nil? || (max_items.is_a?(Integer) && max_items >= 0)
         raise ArgumentError, "max_items must be a non-negative integer"
       end
-      raise ArgumentError, "use resume_from instead of cursor" if filters.key?(:cursor)
+      raise ArgumentError, "use resume_from instead of cursor" unless filters[:cursor].nil?
       # The structured filter overrides individual bounds on the server.
-      raise ArgumentError, "use individual observation filters" if filters.key?(:filter)
+      raise ArgumentError, "use individual observation filters" unless filters[:filter].nil?
     end
 
     def result(token, failures = [])
@@ -77,8 +78,16 @@ module Langfuse
       trace_id = identifier(row, "traceId")
       observation_id = identifier(row, "id")
       subject = [trace_id, observation_id]
-      return if @checkpoint.confirmed?(subject)
+      @checkpoint.process_once(subject) do
+        score_row(row, subject)
+        @items_processed += 1
+      end
+      nil
+    rescue StandardError => e
+      Failure.new(trace_id, observation_id, e)
+    end
 
+    def score_row(row, subject)
       inputs = @mapper ? @mapper.call(row) : default_inputs(row)
       raise ArgumentError, "mapper must return a hash of evaluator arguments" unless inputs.is_a?(Hash)
 
@@ -87,11 +96,6 @@ module Langfuse
           write_score(score, subject, index, position)
         end
       end
-      @checkpoint.confirm(subject)
-      @items_processed += 1
-      nil
-    rescue StandardError => e
-      Failure.new(trace_id, observation_id, e)
     end
 
     def identifier(row, key)

@@ -79,6 +79,10 @@ is unavailable here.
 
 `limit:` sets the page size. `max_items:` bounds the items processed in one
 call. Each score is written synchronously to the original trace and observation.
+Scoring requires tracing to be enabled. If it is disabled, the call returns
+a configuration failure before fetching rows or running your callbacks.
+You can still request a starting checkpoint with `max_items: 0`.
+
 The first read, mapping, evaluation, or write failure stops the call.
 Check `result.failures` for the error and the affected IDs, when available.
 `items_processed` counts completed rows and `scores_created` counts acknowledged
@@ -96,8 +100,10 @@ if result.resume_token
 end
 ```
 
-The token contains a cursor, completed IDs on the current page, and the run's
-score identity and timestamp. A partial row can run again. Keep evaluator order,
+The token contains a cursor, completed IDs from a partial page, and the run's
+score identity and timestamp. If a page comes back shorter or you reduce
+`limit:`, the runner skips those completed IDs across pages. A partial row
+can run again. Keep evaluator order,
 score names and result order stable so retries reuse score IDs. Use callbacks
 that are safe to repeat. Starting without a token creates a new evaluation run.
 

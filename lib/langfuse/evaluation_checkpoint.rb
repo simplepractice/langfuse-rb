@@ -15,6 +15,7 @@ module Langfuse
       scope = [config.base_url, config.public_key, config.environment, query, evaluator_count]
       @scope = Digest::SHA256.hexdigest(JSON.generate(scope))
       @confirmed = Set.new
+      @page = Set.new
       if token.nil?
         @run_id = SecureRandom.uuid
         @timestamp = Time.now.utc.iso8601(3)
@@ -23,17 +24,20 @@ module Langfuse
       end
     end
 
-    def confirmed?(subject)
-      @confirmed.include?(subject)
-    end
+    # A retry can split the original page across several shorter responses.
+    # Keep each confirmation until the cursor passes that particular subject.
+    def process_once(subject)
+      @page.add(subject)
+      return if @confirmed.include?(subject)
 
-    def confirm(subject)
+      yield
       @confirmed.add(subject)
     end
 
     def advance(cursor)
       @cursor = cursor == "" ? nil : cursor
-      @confirmed.clear
+      @confirmed.subtract(@page)
+      @page.clear
     end
 
     def score_id(subject, index, position, name)
