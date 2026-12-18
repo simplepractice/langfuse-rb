@@ -29,30 +29,15 @@ on a loaded dataset. To exclude archived items, pass `data: dataset.items.select
 Set `description:` and `metadata:` to describe the run. The default `run_name:`
 combines the experiment name and a timestamp.
 
-## Concurrent items
+## Run Items Concurrently
 
-The default `max_concurrency: 1` runs each item on the caller's thread. To overlap
-network requests, set a positive integer on either experiment entry point.
+Both `client.run_experiment` and `dataset.run_experiment` accept a positive
+integer for `max_concurrency:`. The default is `1` (sequential). Set
+`max_concurrency: 4` to process up to four items at once.
 
-```ruby
-result = dataset.run_experiment(
-  name: "lookup", task: ->(item) { lookup(item.input) }, max_concurrency: 4
-)
-```
-
-With a higher limit, up to that many Ruby threads run tasks and item evaluators.
-Use thread-safe callbacks, clients and masking functions. Each item inherits the caller's active
-span and propagated attributes. Completion order can vary, but results follow
-input order. Run evaluators execute on the calling thread after all workers
-finish.
-
-A task's `StandardError` is recorded on its item. An evaluator's `StandardError`
-is logged and that evaluation is skipped. When another exception escapes a
-callback, the SDK discards queued items before closing the failing trace.
-Workers finish items they have already claimed. The caller waits for them
-and re-raises the failure. A worker that exits without finishing its item
-causes a `Langfuse::Error`. Interrupting the caller cancels the workers, subject
-to the caller's own interrupt policy.
+For concurrent runs, use thread-safe tasks, item evaluators, and masking
+functions. Results stay in input order. Each run evaluator executes once
+after all items finish.
 
 ## Evaluators
 
@@ -91,9 +76,13 @@ applies only to item scores.
 | `ExperimentResult` | `name`, `run_name`, `description`, `item_results`, `run_evaluations`, `experiment_id`, `experiment_url`, `dataset_run_id`, `dataset_run_url` |
 | `ItemResult` | `item`, `output`, `experiment_id`, `trace_id`, `observation_id`, `evaluations`, `error`, `success?`, `failed?` |
 
-A task exception sets `ItemResult#error` and the next item runs.
+If a task raises `StandardError`, the SDK sets `ItemResult#error` and continues.
+If an evaluator raises `StandardError`, the SDK logs the error and skips that
+evaluation. Other exceptions stop the run and propagate after in-progress
+items finish.
+
 `result.failures` and `result.successes` reflect task errors only. The SDK logs
-evaluator and score delivery failures. Check stored scores to confirm delivery.
+score delivery failures. Check stored scores to confirm delivery.
 
 ## Resume and Read Results
 
