@@ -61,10 +61,10 @@ module Langfuse
       ).compact
     end
 
-    # A window shorter than a second can collapse if both bounds lose their fractions.
+    # Time wrappers can omit fractions from iso8601. Keep date-only bounds as dates.
     # @api private
     def observation_time(value)
-      return format_query_time(value) unless value.is_a?(Time) || value.is_a?(DateTime)
+      return format_query_time(value) unless value.respond_to?(:to_time) && value.respond_to?(:hour)
 
       time = value.to_time
       time.iso8601(time.subsec.zero? ? 0 : 6)

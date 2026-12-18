@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "delegate"
+
 RSpec.describe Langfuse::ReadApi do
   let(:base_url) { "https://cloud.langfuse.com" }
   let(:api_client) do
@@ -59,9 +61,9 @@ RSpec.describe Langfuse::ReadApi do
         expect(result.dig("meta", "cursor")).to eq("bmV4dC1wYWdl")
       end
 
-      it "preserves a subsecond window across pages and single reads" do
+      it "preserves subsecond bounds from times and time wrappers across pages and single reads" do
         bounds = { from_start_time: from_time + Rational(123_456, 1_000_000),
-                   to_start_time: from_time + Rational(654_321, 1_000_000) }
+                   to_start_time: SimpleDelegator.new(from_time + Rational(654_321, 1_000_000)) }
         query = { fromStartTime: "2026-07-01T00:00:00.123456Z", toStartTime: "2026-07-01T00:00:00.654321Z" }
         path = "/api/public/v2/observations"
         stub_json_get(path, query: query, body: observations_response)
