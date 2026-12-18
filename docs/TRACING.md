@@ -22,17 +22,11 @@ end
 
 `Langfuse.observe` and `observation.start_observation` make the observation current
 inside the block, return the block value, and end the span even if the block raises.
-When a `StandardError` escapes either block, the SDK sets the recording
-observation's level to `ERROR` and re-raises the original exception. It keeps
-an explicit `status_message` and any OpenTelemetry status you set. Otherwise
-it uses the exception class for the message and sets OpenTelemetry status to
-`ERROR`. This handler never copies the exception message or backtrace.
-A parent that rescues a child's error can still finish successfully.
 
-Only errors that reach the block as a `StandardError` trigger this behavior.
-For example, an outer `Timeout.timeout` can unwind the block before raising
-`Timeout::Error`. Pass `Timeout::Error` explicitly or put the timeout inside
-the observation to record that failure.
+If a `StandardError` escapes either block, Langfuse marks the observation
+`ERROR` and re-raises the same exception. It preserves your `status_message`
+or uses the exception class by default. Automatic error reporting omits the
+exception message and backtrace.
 
 Without a block, end the observation yourself:
 
