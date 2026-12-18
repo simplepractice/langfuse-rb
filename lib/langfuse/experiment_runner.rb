@@ -47,10 +47,13 @@ module Langfuse
       raise ArgumentError, "max_concurrency must be a positive integer"
     end
 
-    # @param max_concurrency [Integer] Validated worker limit
+    # @param max_concurrency [Integer] Positive worker limit
     # @return [ExperimentResult]
-    # @raise [StandardError] if item processing fails outside a task or evaluator
+    # @raise [ArgumentError] for an invalid limit
+    # @raise [Langfuse::Error] if a worker exits without completing its item
+    # @raise [Exception] for non-StandardError callback failures or unexpected processing errors
     def execute(max_concurrency: 1)
+      self.class.validate_concurrency!(max_concurrency)
       item_results = process_items(max_concurrency)
 
       flush_all
@@ -80,6 +83,9 @@ module Langfuse
       results = Array.new(@items.size)
       indices = Queue.new(@items.each_index.to_a).close
       run_workers([limit, @items.size].min, indices, results)
+      # Thread.exit and Thread#kill unwind without raising a rescuable exception.
+      raise Error, "Experiment worker exited before completing its item" if results.include?(nil)
+
       results
     end
 
@@ -88,11 +94,14 @@ module Langfuse
     # @api private
     def run_workers(count, indices, results)
       workers = []
-      Thread.handle_interrupt(Exception => :never) do
+      Thread.handle_interrupt(Object => :never) do
         count.times { workers << start_worker(indices, results) }
-        failures = Thread.handle_interrupt(Exception => :immediate) { workers.filter_map(&:value) }
-        raise failures.first unless failures.empty?
-      ensure
+      end
+      # Wait under the caller's own interrupt policy.
+      failures = workers.filter_map(&:value)
+      raise failures.first unless failures.empty?
+    ensure
+      Thread.handle_interrupt(Object => :never) do
         indices.clear
         workers.each(&:kill)
         workers.each(&:join)
@@ -103,15 +112,17 @@ module Langfuse
       context = OpenTelemetry::Context.current
       Thread.new do
         # New threads inherit the registration mask. Tasks need normal timeout delivery.
-        Thread.handle_interrupt(Exception => :immediate) do
+        Thread.handle_interrupt(Object => :immediate) do
           while (index = indices.pop)
             results[index] = OpenTelemetry::Context.with_current(context) { process_item(@items[index], index) }
           end
         end
       rescue Exception => e # rubocop:disable Lint/RescueException
-        # Stop dispatch, then return the error for the caller to re-raise after in-flight items finish.
-        indices.clear
+        # Return the error for the caller to re-raise after in-flight items finish.
         e
+      ensure
+        # The queue is already empty on normal exit. Stop dispatch even on Thread.exit.
+        indices.clear
       end
     end
 

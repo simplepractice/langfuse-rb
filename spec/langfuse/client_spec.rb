@@ -2581,6 +2581,31 @@ RSpec.describe Langfuse::Client do
       allow(Langfuse).to receive(:force_flush)
     end
 
+    it "honors a limit of three through the public experiment entry point" do
+      valid_config.tracing_enabled = false
+      ready = Queue.new
+      release = Queue.new
+      items = Array.new(6) { |i| { input: i } }
+      task = lambda do |item|
+        ready << Thread.current
+        release.pop
+        item.input
+      end
+
+      experiment_client = client
+      caller = Thread.new do
+        experiment_client.run_experiment(name: "ordered", data: items, task: task, max_concurrency: 3)
+      end
+      workers = Array.new(3) { ready.pop(timeout: 2) }
+      release.close
+      result = caller.value
+      expect(workers.compact.uniq.size).to eq(3)
+      expect(result.item_results.map(&:output)).to eq((0...6).to_a)
+    ensure
+      release&.close
+      caller&.join
+    end
+
     context "with argument validation" do
       let(:task) { ->(_item) { "output" } }
 

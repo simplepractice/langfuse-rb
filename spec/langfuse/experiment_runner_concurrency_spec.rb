@@ -16,8 +16,88 @@ RSpec.describe Langfuse::ExperimentRunner do
   end
 
   it "keeps default callbacks on the caller thread" do
-    result = runner(task: ->(_) { Thread.current }).execute
-    expect(result.item_results.map(&:output).uniq).to eq([Thread.current])
+    caller = Thread.current
+    result = runner(task: ->(_) { Thread.current.equal?(caller) }).execute
+    expect(result.item_results.map(&:output)).to all(be(true))
+  end
+
+  it "validates the runner limit even for internal callers" do
+    [0, -1, 1.5, nil].each do |limit|
+      expect { runner(task: :input.to_proc).execute(max_concurrency: limit) }
+        .to raise_error(ArgumentError, /max_concurrency/)
+    end
+  end
+
+  it "rejects an incomplete result when a worker exits without raising" do
+    aggregate = ->(item_results:) { raise "unexpected aggregate for #{item_results.size} items" }
+    task = lambda do |item|
+      Thread.exit if item.input.zero?
+
+      item.input
+    end
+
+    expect { runner(task: task, run_evaluators: [aggregate]).execute(max_concurrency: 2) }
+      .to raise_error(Langfuse::Error, /worker exited/)
+  end
+
+  it "respects a caller that defers interrupts around the experiment" do
+    ready = Queue.new
+    release = Queue.new
+    experiment = runner(task: lambda do |item|
+      ready << true
+      release.pop
+      item.input
+    end)
+    completed = nil
+    caller = Thread.new do
+      Thread.handle_interrupt(Interrupt => :never) do
+        completed = experiment.execute(max_concurrency: 2)
+      end
+    rescue Interrupt => e
+      e
+    end
+    expect(ready.pop(timeout: 5)).to be(true)
+    cancel = Interrupt.new("cancel")
+    caller.raise(cancel)
+    release.close
+
+    expect(caller.join(5)).to eq(caller)
+    expect(caller.value).to equal(cancel)
+    expect(completed&.successes&.size).to eq(items.size)
+  ensure
+    release&.close
+    caller&.join
+  end
+
+  it "waits for worker cleanup even when interrupted again during cancellation" do
+    started = Queue.new
+    cleaning = Queue.new
+    release = Queue.new
+    experiment = runner(task: lambda do |_item|
+      started << Thread.current
+      sleep
+    ensure
+      cleaning << true
+      release.pop
+    end)
+    caller = Thread.new do
+      experiment.execute(max_concurrency: 2)
+    rescue Interrupt
+      :cancelled
+    end
+    workers = Array.new(2) { started.pop(timeout: 5) }
+    expect(workers).to all(be_a(Thread))
+    caller.raise(Interrupt)
+    2.times { expect(cleaning.pop(timeout: 5)).to be(true) }
+    caller.raise(Interrupt)
+    expect(caller.join(0.05)).to be_nil
+    release.close
+    expect(caller.join(5)).to eq(caller)
+    expect(caller.value).to eq(:cancelled)
+    expect(workers).to all(satisfy { |worker| !worker.alive? })
+  ensure
+    release&.close
+    caller&.kill&.join
   end
 
   it "handles an empty dataset" do
