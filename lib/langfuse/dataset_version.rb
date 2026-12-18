@@ -46,7 +46,8 @@ module Langfuse
       value = parse_timestamp(value) if value.is_a?(String)
       raise ArgumentError, INVALID_VERSION unless value.is_a?(Time)
 
-      value.utc? && value.frozen? ? value : value.getutc.freeze
+      # A zoned time can return a cached Time from getutc. Freeze only our own copy.
+      Time.at(value.to_r, in: "UTC").freeze
     end
 
     def self.format(value)

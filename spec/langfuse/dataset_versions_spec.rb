@@ -54,6 +54,8 @@ RSpec.describe "Dataset versions and schemas" do
     timestamp = Time.iso8601("2026-05-03T11:30:00.123456+02:00")
     pinned = client.get_dataset("example", version: timestamp)
     expect(timestamp.utc_offset).to eq(7200)
+    expect(timestamp).not_to be_frozen
+    expect(pinned.version).not_to equal(timestamp)
     expect(pinned.version).to be_frozen
     expect(pinned.version.iso8601(6)).to eq(version)
     expect(pinned.items.map(&:id)).to eq(%w[row-1 row-2])
@@ -61,6 +63,24 @@ RSpec.describe "Dataset versions and schemas" do
     expect(pinned.items.first.version).to eq(Time.utc(2026, 4, 1))
     expect(pinned.items.first.updated_at).to eq(Time.utc(2026, 5, 4))
     expect(requests).to all(have_been_requested.once)
+  end
+
+  it "accepts a frozen timestamp without changing its offset" do
+    timestamp = Time.iso8601("2026-05-03T11:30:00.123456+02:00").freeze
+    expect(Langfuse::DatasetVersion.select(timestamp).time.iso8601(6)).to eq(version)
+    expect(timestamp.utc_offset).to eq(7200)
+  end
+
+  it "does not freeze the UTC value cached by a zoned time" do
+    # ActiveSupport::TimeWithZone returns its cached Time from getutc.
+    timestamp = Time.iso8601("2026-05-03T11:30:00.123456+02:00")
+    cached = timestamp.getutc
+    allow(timestamp).to receive(:getutc).and_return(cached)
+
+    snapshot = Langfuse::DatasetVersion.select(timestamp).time
+    expect(snapshot).to eq(cached)
+    expect(snapshot).to be_frozen
+    expect(cached).not_to be_frozen
   end
 
   it "preserves source filters and page selection with a timestamp string" do
